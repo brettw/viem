@@ -909,6 +909,43 @@ pub fn replace_json(bytes: &[u8]) -> Result<Arc<StyleSheet>, String> {
     Ok(guard.clone())
 }
 
+pub fn edit(
+    expected: StyleSheetRevision,
+    edit: StyleDefinitionEdit,
+) -> Result<Arc<StyleSheet>, String> {
+    let mut guard = authority().write().unwrap_or_else(|e| e.into_inner());
+    if expected != guard.revision {
+        return Err("Stale Code stylesheet".into());
+    }
+    let mut next = guard.as_ref().clone();
+    let revision = StyleSheetRevision(
+        expected
+            .0
+            .checked_add(1)
+            .ok_or("Style generation exhausted")?,
+    );
+    if let StyleDefinitionEdit::DeleteCharacter(id) = &edit {
+        let parent = next
+            .character_styles
+            .get(id)
+            .and_then(|s| s.based_on.clone());
+        for child in next
+            .character_styles
+            .values_mut()
+            .filter(|s| s.based_on.as_ref() == Some(id))
+        {
+            child.based_on = parent.clone();
+        }
+    }
+    next.apply_configuration_edit(&edit, revision, false)
+        .map_err(|e| format!("{e:?}"))?;
+    // Any edit makes an implicit definition an ordinary persisted one.
+    next.implicit_characters.remove(edit.style_id());
+    validate(&next)?;
+    *guard = Arc::new(next);
+    Ok(guard.clone())
+}
+
 #[cfg(test)]
 mod linking_tests;
 
@@ -1240,41 +1277,4 @@ mod tests {
             "completed empty coverage clears earlier runs"
         );
     }
-}
-
-pub fn edit(
-    expected: StyleSheetRevision,
-    edit: StyleDefinitionEdit,
-) -> Result<Arc<StyleSheet>, String> {
-    let mut guard = authority().write().unwrap_or_else(|e| e.into_inner());
-    if expected != guard.revision {
-        return Err("Stale Code stylesheet".into());
-    }
-    let mut next = guard.as_ref().clone();
-    let revision = StyleSheetRevision(
-        expected
-            .0
-            .checked_add(1)
-            .ok_or("Style generation exhausted")?,
-    );
-    if let StyleDefinitionEdit::DeleteCharacter(id) = &edit {
-        let parent = next
-            .character_styles
-            .get(id)
-            .and_then(|s| s.based_on.clone());
-        for child in next
-            .character_styles
-            .values_mut()
-            .filter(|s| s.based_on.as_ref() == Some(id))
-        {
-            child.based_on = parent.clone();
-        }
-    }
-    next.apply_configuration_edit(&edit, revision, false)
-        .map_err(|e| format!("{e:?}"))?;
-    // Any edit makes an implicit definition an ordinary persisted one.
-    next.implicit_characters.remove(edit.style_id());
-    validate(&next)?;
-    *guard = Arc::new(next);
-    Ok(guard.clone())
 }

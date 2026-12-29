@@ -130,7 +130,7 @@ fn counted_open_and_dot_evaluate_each_new_paragraph_style_and_share_undo() {
                 style.next_paragraph_style = Some(following.into());
                 let edit = StyleDefinitionEdit::UpdateBlock(style);
                 let intent = {
-                    StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(edit))
+                    StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(edit))
                 };
                 document
                     .apply_style_request(StyleModelRequest::new(

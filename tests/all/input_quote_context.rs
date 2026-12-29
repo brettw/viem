@@ -77,7 +77,7 @@ fn fragment_quotes_keep_configuration_only_typography_and_combining_graphemes() 
         .apply_style_request(StyleModelRequest::new(
             document.id(),
             document.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::UpdateBlock(style),
             )),
         ))

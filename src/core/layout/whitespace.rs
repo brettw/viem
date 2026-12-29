@@ -454,7 +454,7 @@ pub(super) fn marker_plan(
                     // A tab pattern fills its established width. Drawing fits
                     // each marker inside a subdivision without adding stops.
                     let unit = cluster.whitespace_unit.unwrap_or(snapshot.whitespace_unit);
-                    let cells = (rect.width / unit).ceil().max(1.0).min(1024.0) as usize;
+                    let cells = ((rect.width / unit).ceil() as usize).clamp(1, 1024);
                     let fallback =
                         chars.get("tab").is_none() && (!leading || chars.get("leadtab").is_none());
                     if fallback {

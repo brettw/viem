@@ -9,7 +9,7 @@ struct ExportRegistry {
 }
 
 enum ExportState {
-    Prepared(crate::document::HtmlExport),
+    Prepared(Box<crate::document::HtmlExport>),
     Rendering,
     Ready(Arc<[u8]>),
     Failed,
@@ -44,6 +44,7 @@ pub unsafe extern "C" fn viem_core_prepare_html_export(
             validate_revision(core.document(), expected_revision)?;
             core.prepare_html_export(ViewId(view)).map_err(core_status)
         })?;
+        let export = Box::new(export);
         let mut registry = registry().lock().map_err(|_| ViemStatus::InternalError)?;
         let handle = registry.next_handle;
         if handle == 0 {

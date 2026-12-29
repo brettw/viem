@@ -1441,9 +1441,7 @@ pub fn reflow_edits(request: &ReflowRequest<'_>) -> Result<Vec<TextEdit>, Reflow
                     !text[range.clone()].ends_with(&configured_profile.blocks[block].close)
                         || configured_profile.blocks[block].find_close(&text[range.start..])
                             != Some(0)
-                }) {
-                    Kind::Fixed
-                } else if opener
+                }) || opener
                     .as_ref()
                     .is_some_and(|range| range.start != leading_len(&text, is_indent_grapheme))
                 {
@@ -2083,8 +2081,10 @@ mod tests {
         let document =
             Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Code).unwrap();
         let snapshot = document.hard_line_snapshot();
-        let mut options = ReflowOptions::default();
-        options.comments = Some("s1:#{,mb:#,ex:#}".into());
+        let options = ReflowOptions {
+            comments: Some("s1:#{,mb:#,ex:#}".into()),
+            ..Default::default()
+        };
         let profile = options.profile();
         for language in [Some("cpp"), Some("unknown")] {
             let mut context = CommentJoinContext::new(&snapshot, &profile, language);

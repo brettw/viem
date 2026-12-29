@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 fn history_semantic_kind(kind: ModelChangeKind) -> Option<HistorySemanticChangeKind> {
     match kind {
@@ -38,16 +39,16 @@ fn history_transaction_summary(
 
 pub(in crate::document) enum PreparedPublication {
     NoOp,
-    State(DocumentState),
+    State(Arc<DocumentState>),
     /// Move to a history node; `state` is the live lineage's projection
     /// there, cached or followed from the current one.
     History {
         target: HistoryNodeId,
-        state: std::sync::Arc<DocumentState>,
+        state: Arc<DocumentState>,
     },
     /// Replace the live lineage at the current history node, for example to
     /// show Preview instead of Literal. No history node or source change.
-    Lineage(std::sync::Arc<DocumentState>),
+    Lineage(Arc<DocumentState>),
 }
 
 impl Document {
@@ -56,7 +57,7 @@ impl Document {
     pub(in crate::document) fn scratch_document(&self) -> Self {
         super::super::work_statistics::record(|stats| stats.scratch_documents += 1);
         let live = if self.live().configuration_state.is_some() {
-            std::sync::Arc::new(self.state().clone())
+            Arc::new(self.state().clone())
         } else {
             self.live().state.clone()
         };
@@ -108,12 +109,9 @@ impl Document {
         }
         let mut scratch = self.scratch_document();
         match &prepared.publication {
-            PreparedPublication::State(state) => {
-                scratch.install_transient_state(state.clone());
-            }
-            PreparedPublication::History { state, .. } | PreparedPublication::Lineage(state) => {
-                scratch.install_transient_state(state.as_ref().clone());
-            }
+            PreparedPublication::State(state)
+            | PreparedPublication::History { state, .. }
+            | PreparedPublication::Lineage(state) => scratch.install_transient_state(state.clone()),
             PreparedPublication::NoOp => {}
         }
         scratch.refresh_code_base();
@@ -139,10 +137,9 @@ impl Document {
         }
         let state = match &prepared.publication {
             PreparedPublication::NoOp => self.state(),
-            PreparedPublication::State(state) => state,
-            PreparedPublication::History { state, .. } | PreparedPublication::Lineage(state) => {
-                state.as_ref()
-            }
+            PreparedPublication::State(state)
+            | PreparedPublication::History { state, .. }
+            | PreparedPublication::Lineage(state) => state.as_ref(),
         };
         let length = state.projection.text_tree().byte_len();
         if offset > length {
@@ -207,7 +204,7 @@ impl Document {
                     break;
                 }
                 let position = start + offset;
-                state
+                Arc::make_mut(state)
                     .source
                     .record_placeholder(position..position + marker.len());
             }
@@ -655,7 +652,6 @@ impl Document {
                 debug_assert_eq!(candidate.revision, prepared.after_revision);
                 let (transaction, restoration) =
                     history_record.expect("a state publication prepared history metadata");
-                let candidate = std::sync::Arc::new(candidate);
                 let record = super::super::lineage::HistoryState::recording_all(
                     std::iter::once(&candidate)
                         .chain(followers.iter().map(|follower| &follower.state)),
@@ -886,7 +882,7 @@ impl Document {
             text_position_map,
             None,
             self.next_projected_block_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 
@@ -916,7 +912,7 @@ impl Document {
         mut publication: PreparedPublication,
     ) -> PreparedModelTransaction {
         if let PreparedPublication::State(state) = &mut publication {
-            state.transient_list_separator =
+            Arc::make_mut(state).transient_list_separator =
                 self.state()
                     .transient_list_separator
                     .as_ref()

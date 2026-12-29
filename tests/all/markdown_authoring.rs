@@ -91,14 +91,7 @@ fn flowed_paragraph_styles_flatten_only_soft_source_breaks() {
             }
             let marker = if list { "- " } else { "## " };
             assert_eq!(document.source_bytes(), format!("Before{newline}{newline}{marker}__First__ soft continuation{newline}{newline}Tail").as_bytes());
-            assert_eq!(
-                document.owned_text(),
-                if list {
-                    "Before\nFirst soft continuation\nTail"
-                } else {
-                    "Before\nFirst soft continuation\nTail"
-                }
-            );
+            assert_eq!(document.owned_text(), "Before\nFirst soft continuation\nTail");
             let saved = document.source_bytes();
             let reopened =
                 Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();

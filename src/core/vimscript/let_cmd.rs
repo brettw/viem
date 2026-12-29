@@ -24,9 +24,9 @@ fn outcome(next: Next, result: EvalResult<()>) -> CommandOutcome {
 fn after(src: &[u8], at: usize) -> Result<Next, VimError> {
     let at = skip_white(src, at);
     match src.get(at) {
-        None => Ok(Next::NextLine),
+        None => Ok(Next::Line),
         Some(b'|') => Ok(Next::Column(at + 1)),
-        Some(b'"') => Ok(Next::NextLine),
+        Some(b'"') => Ok(Next::Line),
         Some(_) => Err(VimError::trailing(&src[at..])),
     }
 }
@@ -551,18 +551,18 @@ pub(crate) fn skip_let(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], 
             let after_op = usize::MAX - end;
             match heredoc(rt, src, after_op) {
                 Ok((_, index, _, _)) => Next::Position(index + 1, 0),
-                Err(_) => Next::NextLine,
+                Err(_) => Next::Line,
             }
         }
-        Ok(Some(end)) => after(src, end).unwrap_or(Next::NextLine),
-        _ => Next::NextLine,
+        Ok(Some(end)) => after(src, end).unwrap_or(Next::Line),
+        _ => Next::Line,
     }
 }
 
 pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize, constant: bool) -> CommandOutcome {
     let at = skip_white(src, at);
     if at >= src.len() || src[at] == b'|' || matches!(src[at], b'"' | b'#') {
-        let next = after(src, at).unwrap_or(Next::NextLine);
+        let next = after(src, at).unwrap_or(Next::Line);
         list_variables(rt, host, &[]);
         return outcome(next, Ok(()));
     }
@@ -582,15 +582,15 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
                 eval.pos += 1;
                 match parse_target(&mut eval) {
                     Ok(Some(target)) => rest = Some(target),
-                    Ok(None) => return outcome(Next::NextLine, Err(Fail::Error(VimError::new(475, "Invalid argument")))),
-                    Err(fail) => return outcome(Next::NextLine, Err(fail)),
+                    Ok(None) => return outcome(Next::Line, Err(Fail::Error(VimError::new(475, "Invalid argument")))),
+                    Err(fail) => return outcome(Next::Line, Err(fail)),
                 }
                 continue;
             }
             match parse_target(&mut eval) {
                 Ok(Some(target)) => targets.push(target),
-                Ok(None) => return outcome(Next::NextLine, Err(Fail::Error(VimError::new(475, format!("Invalid argument: {}", String::from_utf8_lossy(&src[at..])))))),
-                Err(fail) => return outcome(Next::NextLine, Err(fail)),
+                Ok(None) => return outcome(Next::Line, Err(Fail::Error(VimError::new(475, format!("Invalid argument: {}", String::from_utf8_lossy(&src[at..])))))),
+                Err(fail) => return outcome(Next::Line, Err(fail)),
             }
             eval.skip_white();
             if eval.peek() == b',' {
@@ -599,7 +599,7 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
         }
         eval.skip_white();
         let Some((op, after_op)) = parse_operator(src, eval.pos) else {
-            return outcome(Next::NextLine, Err(Fail::Error(VimError::new(15, format!("Invalid expression: \"{}\"", String::from_utf8_lossy(&src[eval.pos..]))))));
+            return outcome(Next::Line, Err(Fail::Error(VimError::new(15, format!("Invalid expression: \"{}\"", String::from_utf8_lossy(&src[eval.pos..]))))));
         };
         eval.pos = after_op;
         eval.skip_white();
@@ -607,7 +607,7 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
         let end = eval.pos;
         let next = match after(src, end) {
             Ok(next) => next,
-            Err(err) => return outcome(Next::NextLine, Err(Fail::Error(err))),
+            Err(err) => return outcome(Next::Line, Err(Fail::Error(err))),
         };
         let value = match value {
             Ok(value) => value,
@@ -644,8 +644,8 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
     }
     let target = match parse_target(&mut eval) {
         Ok(Some(target)) => target,
-        Ok(None) => return outcome(Next::NextLine, Err(Fail::Error(VimError::new(475, format!("Invalid argument: {}", String::from_utf8_lossy(&src[at..])))))),
-        Err(fail) => return outcome(Next::NextLine, Err(fail)),
+        Ok(None) => return outcome(Next::Line, Err(Fail::Error(VimError::new(475, format!("Invalid argument: {}", String::from_utf8_lossy(&src[at..])))))),
+        Err(fail) => return outcome(Next::Line, Err(fail)),
     };
     eval.skip_white();
     let Some((op, after_op)) = parse_operator(src, eval.pos) else {
@@ -658,11 +658,11 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
                 .split_whitespace()
                 .map(|name| name.as_bytes().to_vec())
                 .collect();
-            let next = after(src, eval.pos).unwrap_or(Next::NextLine);
+            let next = after(src, eval.pos).unwrap_or(Next::Line);
             list_variables(rt, host, &names);
             return outcome(next, Ok(()));
         }
-        return outcome(Next::NextLine, Err(Fail::Error(VimError::new(15, format!("Invalid expression: \"{}\"", String::from_utf8_lossy(&src[eval.pos..]))))));
+        return outcome(Next::Line, Err(Fail::Error(VimError::new(15, format!("Invalid expression: \"{}\"", String::from_utf8_lossy(&src[eval.pos..]))))));
     };
     if op == "=<<" {
         return let_heredoc(rt, host, src, after_op, target, constant);
@@ -670,7 +670,7 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
     eval.pos = after_op;
     eval.skip_white();
     if eval.at_end() {
-        return outcome(Next::NextLine, Err(Fail::Error(VimError::new(15, "Invalid expression: \"\""))));
+        return outcome(Next::Line, Err(Fail::Error(VimError::new(15, "Invalid expression: \"\""))));
     }
     let value = eval.eval1();
     let end = eval.pos;
@@ -680,7 +680,7 @@ pub(crate) fn let_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8
     };
     let next = match after(src, end) {
         Ok(next) => next,
-        Err(err) => return outcome(Next::NextLine, Err(Fail::Error(err))),
+        Err(err) => return outcome(Next::Line, Err(Fail::Error(err))),
     };
     let result = (|| {
         let value = if op == "=" {
@@ -699,7 +699,7 @@ fn let_heredoc(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usiz
     let result = heredoc_value(rt, host, src, at);
     match result {
         Ok((value, end)) => outcome(Next::Position(end + 1, 0), assign(rt, host, target, value, constant)),
-        Err(fail) => outcome(Next::NextLine, Err(fail)),
+        Err(fail) => outcome(Next::Line, Err(fail)),
     }
 }
 

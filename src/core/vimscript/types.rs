@@ -830,26 +830,6 @@ pub(crate) fn validate_storage(ty: &Type, rt: &super::Runtime) -> Result<(), Vim
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shared_type_graphs_do_not_expand_into_exponential_walks() {
-        let mut value = Value::Number(1);
-        let mut ty = Type::Number;
-        // Only 49 distinct nodes, with 2^48 logical paths to the leaves.
-        for _ in 0..48 {
-            value = Value::list(vec![value.clone(), value]);
-            ty = Type::List(Box::new(ty));
-        }
-        assert!(ty.check(value.clone()).is_ok());
-        let inferred = Type::infer(&value);
-        assert!(matches!(inferred, Type::List(_)));
-        Value::clear_values(vec![value]);
-    }
-}
-
 pub(crate) fn substitute(ty: &Type, bindings: &std::collections::BTreeMap<String, Type>) -> Type {
     match ty {
         Type::Named(name) => bindings.get(name).cloned().unwrap_or_else(|| ty.clone()),
@@ -871,5 +851,25 @@ pub(crate) fn substitute(ty: &Type, bindings: &std::collections::BTreeMap<String
             result: Box::new(substitute(result, bindings)),
         },
         ty => ty.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_type_graphs_do_not_expand_into_exponential_walks() {
+        let mut value = Value::Number(1);
+        let mut ty = Type::Number;
+        // Only 49 distinct nodes, with 2^48 logical paths to the leaves.
+        for _ in 0..48 {
+            value = Value::list(vec![value.clone(), value]);
+            ty = Type::List(Box::new(ty));
+        }
+        assert!(ty.check(value.clone()).is_ok());
+        let inferred = Type::infer(&value);
+        assert!(matches!(inferred, Type::List(_)));
+        Value::clear_values(vec![value]);
     }
 }

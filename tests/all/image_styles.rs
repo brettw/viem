@@ -97,7 +97,7 @@ fn image_style_configuration_tracks_inline_dependencies_and_undo_without_source_
         let mut definition=doc.projection().style_sheet().block_style(&"Image".into()).unwrap().clone();
         definition.character.size=Some(29.0.into());
         let committed=doc.apply_style_request(StyleModelRequest::new(doc.id(),doc.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(definition))))).unwrap();
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(definition))))).unwrap();
         let change=committed.summary().style_change().unwrap();
         assert_eq!(change.affected_ranges(),images.iter().map(|image|image.range.clone()).collect::<Vec<_>>());
         assert!(change.invalidation_effects().contains(&StyleInvalidationEffect::Shaping));

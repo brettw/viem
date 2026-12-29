@@ -427,7 +427,7 @@ pub enum ExFileRequest {
     Write {
         path: Option<String>,
         force: bool,
-        range: Option<ResolvedExRange>,
+        range: Option<Box<ResolvedExRange>>,
     },
     SaveAs {
         path: String,
@@ -445,7 +445,7 @@ pub enum ExFileRequest {
     WriteQuit {
         path: Option<String>,
         force: bool,
-        range: Option<ResolvedExRange>,
+        range: Option<Box<ResolvedExRange>>,
     },
     Xit {
         path: Option<String>,
@@ -604,7 +604,7 @@ pub enum ExInfoRequest {
     Jumps,
     Options(Vec<ExOptionDisplay>),
     PrintLines {
-        range: ResolvedExRange,
+        range: Box<ResolvedExRange>,
         number: bool,
         list: bool,
     },
@@ -640,7 +640,7 @@ pub enum ExFrontendRequest {
     /// interpreter consumes this before publishing an Ex outcome; it is kept
     /// in this compatibility enum only to avoid widening `ExPlan` while Ex
     /// execution is incrementally migrated to typed controller plans.
-    Normal(ExNormalRequest),
+    Normal(Box<ExNormalRequest>),
 }
 
 /// Application settings scripts can request.
@@ -789,7 +789,7 @@ impl SubstitutePreview {
             outcome
                 .frontend_requests
                 .push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-                    range: self.lines.clone(),
+                    range: Box::new(self.lines.clone()),
                     number: self.stored.flags.number,
                     list: self.stored.flags.list,
                 }));
@@ -1320,7 +1320,7 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
                         range.start.source.as_ref().map(|source| source.start),
                         range.end.source.as_ref().map(|source| source.end),
                     )?);
-                    Ok(range)
+                    Ok(Box::new(range))
                 })
                 .transpose()?;
             push_file(
@@ -1367,7 +1367,7 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
                         range.start.source.as_ref().map(|source| source.start),
                         range.end.source.as_ref().map(|source| source.end),
                     )?);
-                    Ok(range)
+                    Ok(Box::new(range))
                 })
                 .transpose()?;
             push_file(
@@ -1440,12 +1440,12 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
                 .ok_or(ExExecuteError::AddressOverflow)?;
             plan.outcome
                 .frontend_requests
-                .push(ExFrontendRequest::Normal(ExNormalRequest {
+                .push(ExFrontendRequest::Normal(Box::new(ExNormalRequest {
                     range,
                     commands: commands.clone(),
                     literal: command.bang,
                     at_cursor: command.range.is_none(),
-                }));
+                })));
         }
         ExAction::Substitute(substitute) => {
             prepare_substitute(document, state, context, command, substitute, &mut plan)?;
@@ -1514,7 +1514,7 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
             plan.outcome.navigation = Some(address_navigation(document, &range.end)?);
             plan.outcome.frontend_requests.push(ExFrontendRequest::Info(
                 ExInfoRequest::PrintLines {
-                    range,
+                    range: Box::new(range),
                     number: *number,
                     list: *list,
                 },
@@ -2503,7 +2503,7 @@ fn plan_substitution(
         plan.outcome
             .frontend_requests
             .push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-                range: lines,
+                range: Box::new(lines),
                 number: stored.flags.number,
                 list: stored.flags.list,
             }));
@@ -2560,7 +2560,7 @@ fn plan_physical_carriage_return_removal(
         plan.outcome
             .frontend_requests
             .push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-                range: lines.clone(),
+                range: Box::new(lines.clone()),
                 number: stored.flags.number,
                 list: stored.flags.list,
             }));
@@ -4955,13 +4955,9 @@ mod tests {
             &write.outcome.frontend_requests[0],
             ExFrontendRequest::File(ExFileRequest::Write {
                 force: true,
-                range: Some(ResolvedExRange {
-                    start: ResolvedExLine { index: 0, .. },
-                    end: ResolvedExLine { index: 1, .. },
-                    ..
-                }),
+                range: Some(range),
                 ..
-            })
+            }) if range.start.index == 0 && range.end.index == 1
         ));
 
         let normal = prepare_ex(
@@ -4973,8 +4969,9 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(&normal.outcome.frontend_requests[0],
-            ExFrontendRequest::Normal(ExNormalRequest { range, commands, literal: true, .. })
-                if range.start.index == 0 && range.end.index == 1 && commands == "A!"));
+            ExFrontendRequest::Normal(request)
+                if request.literal && request.range.start.index == 0
+                    && request.range.end.index == 1 && request.commands == "A!"));
 
         let goto = prepare_ex(
             &document,

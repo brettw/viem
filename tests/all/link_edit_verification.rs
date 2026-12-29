@@ -14,7 +14,7 @@ fn link_queries_survive_deleted_appearance_and_text_reprojection() {
             .apply_style_request(StyleModelRequest::new(
                 document.id(),
                 document.revision(),
-                StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+                StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                     StyleDefinitionEdit::DeleteCharacter("Link".into()),
                 )),
             ))

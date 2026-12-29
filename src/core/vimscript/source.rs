@@ -55,13 +55,14 @@ pub fn script_lines(text: &[u8]) -> Vec<SourceLine> {
             if ended { heredoc = None; }
             continue;
         }
-        if current.is_some() && rest.starts_with(b"\\") {
-            let (line, _) = current.as_mut().unwrap();
-            line.extend_from_slice(&rest[1..]);
-            continue;
-        }
-        if current.is_some() && rest.starts_with(b"\"\\ ") {
-            continue;
+        if let Some((line, _)) = current.as_mut() {
+            if let Some(continuation) = rest.strip_prefix(b"\\") {
+                line.extend_from_slice(continuation);
+                continue;
+            }
+            if rest.starts_with(b"\"\\ ") {
+                continue;
+            }
         }
         if let Some((line, lnum)) = current.take() {
             lines.push(SourceLine { text: line.into(), lnum });

@@ -92,8 +92,7 @@ fn native_autocmd_receives_the_command_turn_clipboard_snapshot() {
         plain_text: ViemUtf8Slice { data: clipboard.as_ptr(), length: clipboard.len() as u64 },
         ..ViemClipboardTurnEntry::default()
     };
-    let context = ViemCommandTurnContext { clipboards: &entry, clipboard_count: 1,
-        ..ViemCommandTurnContext::default() };
+    let context = ViemCommandTurnContext { clipboards: &entry, clipboard_count: 1 };
     let mut outcome = ViemCoreOutcome::default();
     let mut effects = 0;
     unsafe {

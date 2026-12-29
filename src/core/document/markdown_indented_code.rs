@@ -38,9 +38,11 @@ fn strip_indent_from(text: &str, target: usize, mut column: usize) -> Option<(us
 }
 
 pub(super) fn classify(input: &NormalizedText) -> Vec<CodeBlock> {
-    let syntax =
-        super::markdown_syntax::Blocks::parse(&super::markdown_syntax::grammar_text(input), super::markdown_syntax::ParseContext::Document)
-            .to_source(input);
+    let syntax = super::markdown_syntax::Blocks::parse(
+        &super::markdown_syntax::grammar_text(input),
+        super::markdown_syntax::ParseContext::Document,
+    )
+    .into_source_offsets(input);
     classify_with_syntax(input, &syntax)
 }
 

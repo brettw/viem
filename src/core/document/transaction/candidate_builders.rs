@@ -53,7 +53,7 @@ pub(super) struct LineLocalProjectionRegion {
 }
 
 pub(super) struct TextEditCandidate {
-    pub(super) state: DocumentState,
+    pub(super) state: std::sync::Arc<DocumentState>,
     pub(super) work: ProjectionWorkStatistics,
     pub(super) reprojected_region: Option<(Range<usize>, Range<usize>)>,
     pub(super) block_ids_already_reconciled: bool,
@@ -218,7 +218,7 @@ impl Document {
             .projection
             .install_configuration_styles(revision, sheet, assignment);
         Ok(Regional::Verified(TextEditCandidate {
-            state,
+            state: state.into(),
             work,
             block_ids_already_reconciled: true,
             next_projected_block_id: scratch.next_projected_block_id,
@@ -348,21 +348,11 @@ impl Document {
         // owner, while all unrelated paragraphs retain their shared trees.
         // A list proof that cannot cover the edit does not fall back to the
         // independent-paragraph strategy; an unproven list owner does.
-        let list =
-            match self.prepare_list_paragraph_reprojection(source_patches, target_text, edits) {
-                Ok(Regional::Verified(
-                    markdown_paragraph_projection::ListParagraphReprojection::Candidate(
-                        prepared,
-                        old,
-                        new,
-                    ),
-                )) => Attempt::Verified((prepared, old, new)),
-                Ok(Regional::Verified(
-                    markdown_paragraph_projection::ListParagraphReprojection::TextMismatch,
-                )) => Attempt::Rejected(DocumentError::VerificationFailed.into()),
-                Ok(Regional::Declined(reason)) => Attempt::Declined(reason),
-                Err(error) => Attempt::Rejected(error),
-            };
+        let list = Attempt::regional(self.prepare_list_paragraph_reprojection(
+            source_patches,
+            target_text,
+            edits,
+        ));
         let regional = match list {
             Attempt::Verified(parts) => Some((Strategy::ListParagraph, parts)),
             Attempt::Rejected(error) => {
@@ -684,7 +674,8 @@ impl Document {
         Ok(Regional::Verified(TextEditCandidate {
             state: self
                 .state()
-                .successor(revision, source.clone(), projection, source_hard_lines),
+                .successor(revision, source.clone(), projection, source_hard_lines)
+                .into(),
             work: ProjectionWorkStatistics::regional(
                 regional_bytes.len(),
                 projected_formatted_bytes,
@@ -862,7 +853,7 @@ impl Document {
         )?;
         let work = ProjectionWorkStatistics::full(&state);
         Ok(TextEditCandidate {
-            state,
+            state: state.into(),
             work,
             block_ids_already_reconciled: false,
             next_projected_block_id: self.next_projected_block_id,
@@ -1179,7 +1170,7 @@ impl Document {
         work.source_decode_passes = 2;
         work.source_hard_line_records_rebuilt = 1;
         Ok(Regional::Verified(TextEditCandidate {
-            state,
+            state: state.into(),
             work,
             block_ids_already_reconciled: true,
             next_projected_block_id,

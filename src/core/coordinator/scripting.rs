@@ -21,7 +21,7 @@ pub(super) struct ScriptFrame {
     emitted_error: Option<CommandStatus>,
     history: Option<String>,
     /// The typed Visual range for the first host command addressing `'<,'>`.
-    visual_range: Option<crate::command::ex_execute::ResolvedExRange>,
+    visual_range: Option<std::sync::Arc<crate::command::ex_execute::ResolvedExRange>>,
     last_failure: Option<(String, CommandStatus)>,
     /// Keys `feedkeys()` queued, with whether they may be remapped.
     fed_keys: Vec<(InputEvent, bool)>,
@@ -95,7 +95,7 @@ struct CoreScriptHost<'a, P: TextMeasurementProvider> {
     dispatched_events: &'a mut usize,
     messages: Vec<Message>,
     emitted_error: Option<CommandStatus>,
-    visual_range: Option<crate::command::ex_execute::ResolvedExRange>,
+    visual_range: Option<std::sync::Arc<crate::command::ex_execute::ResolvedExRange>>,
     last_failure: Option<(String, CommandStatus)>,
     fed_keys: Vec<(InputEvent, bool)>,
     /// A nested replay the last command queued; the runtime suspends.

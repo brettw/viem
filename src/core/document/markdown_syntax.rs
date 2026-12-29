@@ -539,8 +539,13 @@ impl Blocks {
             work.markdown_block_parsed_bytes += text.len();
         });
         use pulldown_cmark::TagEnd;
-        let mut result = Self::default();
-        result.front_matter = context.permits_metadata().then(|| super::markdown_front_matter::recognize(text)).flatten();
+        let mut result = Self {
+            front_matter: context
+                .permits_metadata()
+                .then(|| super::markdown_front_matter::recognize(text))
+                .flatten(),
+            ..Self::default()
+        };
         let parse_start = result.front_matter.as_ref().map_or(0, |front| front.range.end);
         let mut grammar = fence_grammar_text(&text[parse_start..]);
         for &start in neutralized {
@@ -702,7 +707,7 @@ impl Blocks {
         self.alerts.get(self.alerts.partition_point(|alert| alert.marker.end < at))
             .filter(|alert| alert.marker.start <= at && at <= alert.marker.end)
     }
-    pub fn to_source(mut self, input: &super::line_endings::NormalizedText) -> Self {
+    pub fn into_source_offsets(mut self, input: &super::line_endings::NormalizedText) -> Self {
         let at = |at| input.source_at(at);
         if let Some(front) = &mut self.front_matter {
             front.range = at(front.range.start)..at(front.range.end);
@@ -713,7 +718,7 @@ impl Blocks {
             alert.quote = at(alert.quote.start)..at(alert.quote.end);
             alert.marker = at(alert.marker.start)..at(alert.marker.end);
         }
-        self.tables = self.tables.into_iter().map(|table| table.to_source(input)).collect();
+        self.tables = self.tables.into_iter().map(|table| table.into_source_offsets(input)).collect();
         for block in &mut self.blocks { block.range = at(block.range.start)..at(block.range.end); block.content = at(block.content.start)..at(block.content.end); }
         for owner in &mut self.owners { owner.range = at(owner.range.start)..at(owner.range.end); }
         for code in &mut self.code { code.range = at(code.range.start)..at(code.range.end); code.body_end = at(code.body_end); }

@@ -574,8 +574,12 @@ impl Document {
         let (previous_block, next_block) = if leading {
             (Some(at), (at < text_len).then_some(at + 1))
         } else {
-            (block.range.start.checked_sub(1), Some(block.range.start).filter(|_| following)
-                .or_else(|| (block.range.end < text_len).then_some(block.range.end + 1)))
+            (
+                block.range.start.checked_sub(1),
+                following
+                    .then_some(block.range.start)
+                    .or_else(|| (block.range.end < text_len).then_some(block.range.end + 1)),
+            )
         };
         let join_previous = markers.0.is_some() && neighbor(previous_block)? == markers.0;
         let join_next = markers.1.is_some() && neighbor(next_block)? == markers.1;

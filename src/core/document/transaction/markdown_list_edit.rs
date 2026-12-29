@@ -919,7 +919,7 @@ impl Document {
                 .iter()
                 .any(|block| block.range == (item..item));
             if let Some(separator) = interruption_separator(candidate, item).filter(|_| empty) {
-                candidate.transient_list_separator = Some(separator);
+                std::sync::Arc::make_mut(candidate).transient_list_separator = Some(separator);
                 break;
             }
         }

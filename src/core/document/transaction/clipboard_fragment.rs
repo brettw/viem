@@ -2044,7 +2044,7 @@ fn selected_markdown_source(
                 document.projection().source_content_start(),
             ),
         )
-        .to_source(&input);
+        .into_source_offsets(&input);
         if document
             .projection()
             .blocks_for_region(&(range.start..range.start))
@@ -2242,7 +2242,7 @@ fn selected_markdown_source(
                         document.projection().source_content_start(),
                     ),
                 )
-                .to_source(&input)
+                .into_source_offsets(&input)
                 .blocks
                 .iter()
                 .find(|html| {
@@ -3010,7 +3010,8 @@ mod tests {
         let (fragment, _) = export(&original, "bold");
         assert!(ClipboardFragment::from_json(fragment.json(), "different").is_err());
         assert!(ClipboardFragment::from_json("{}", "bold").is_err());
-        assert!(original.clipboard_fragment(3..1).is_err());
+        let reversed = Range { start: 3, end: 1 };
+        assert!(original.clipboard_fragment(reversed).is_err());
         let emoji = open("👩‍💻".as_bytes(), Format::Markdown);
         assert!(emoji.clipboard_fragment(0..4).is_err());
     }

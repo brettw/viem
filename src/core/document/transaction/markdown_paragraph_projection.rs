@@ -1,11 +1,6 @@
 //! Bounded reprojection for independent prose and guarded structural owners.
 use super::*;
 
-pub(super) enum ListParagraphReprojection {
-    Candidate(PreparedModelTransaction, Range<usize>, Range<usize>),
-    TextMismatch,
-}
-
 /// Source diffing can describe the same visible result with different deleted
 /// characters. For example, deleting the nonblank tail of "\nlast" code can
 /// look like replacing the entire owner with an empty one. Preserve the caller's
@@ -700,7 +695,10 @@ impl Document {
         patches: &[SourcePatch],
         target_text: &FormattedTextTree,
         expected_edits: &[TextEdit],
-    ) -> Result<Regional<ListParagraphReprojection>, ModelTransactionError> {
+    ) -> Result<
+        Regional<(PreparedModelTransaction, Range<usize>, Range<usize>)>,
+        ModelTransactionError,
+    > {
         if self.format() != Format::Markdown || patches.is_empty() {
             return Ok(Regional::Declined("not formatted Markdown or no patches"));
         }
@@ -1026,7 +1024,7 @@ impl Document {
                     .range_eq(&(block_range.start..expected_end), regional.text_tree())
                     .map_err(DocumentError::FormattedTextStorage)?
             {
-                return Ok(Regional::Verified(ListParagraphReprojection::TextMismatch));
+                return Err(DocumentError::VerificationFailed.into());
             }
         }
         let item_kinds = |projection: &FormattedDocument| {
@@ -1064,11 +1062,6 @@ impl Document {
             end,
             old_bytes + new_bytes,
         )
-        .map(|published| {
-            published.map(|(prepared, old, new)| {
-                ListParagraphReprojection::Candidate(prepared, old, new)
-            })
-        })
     }
 
     /// Publish a verified regional paragraph or list reprojection: translate
@@ -1209,10 +1202,32 @@ impl Document {
                 map,
                 None,
                 next_id,
-                PreparedPublication::State(state),
+                PreparedPublication::State(state.into()),
             ),
             block_range,
             new_formatted,
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Encoding;
+
+    #[test]
+    fn list_reprojection_rejects_markup_that_hides_requested_literal_text() {
+        let document =
+            Document::from_bytes(b"- a".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let target = FormattedTextTree::try_from_text("a **b**").unwrap();
+        let result = document.prepare_list_paragraph_reprojection(
+            &[SourcePatch::primary(3..3, b" **b**".to_vec())],
+            &target,
+            &[TextEdit::new(1..1, " **b**")],
+        );
+        assert!(matches!(
+            Attempt::regional(result),
+            Attempt::Rejected(ModelTransactionError::Document(DocumentError::VerificationFailed))
+        ));
     }
 }

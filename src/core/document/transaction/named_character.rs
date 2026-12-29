@@ -299,19 +299,18 @@ impl Document {
                     .iter()
                     .filter(|span| span.application == StyleApplication::Semantic(trait_style))
                     .count();
-                loop {
-                    let Some(span) = scratch
+                let next_span = |document: &Document, range: &Range<usize>| {
+                    document
                         .projection()
-                        .style_spans_for_region(&range)
+                        .style_spans_for_region(range)
                         .into_iter()
                         .find(|span| {
                             span.application == StyleApplication::Semantic(trait_style)
                                 && span.range.start < range.end
                                 && range.start < span.range.end
                         })
-                    else {
-                        break;
-                    };
+                };
+                while let Some(span) = next_span(&scratch, &range) {
                     if remaining == 0 {
                         return Err(DocumentError::UnsupportedFormatting.into());
                     }

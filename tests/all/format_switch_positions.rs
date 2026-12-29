@@ -202,8 +202,7 @@ fn compact_switch_maps_match_splice_policies_ranges_and_composition() {
         for policy in [DeletionRecovery::PreferFollowingThenPreceding,
             DeletionRecovery::PreferPrecedingThenFollowing, DeletionRecovery::Unresolvable] {
             for association in [Association::BeforeInsertion, Association::AfterInsertion] {
-                for offset in 0..=before.text_len() {
-                    let point = before_points[offset];
+                for &point in &before_points {
                     assert_eq!(compact.map_text_point(point, association, BoundaryAffinity::Downstream, policy),
                         oracle.map_text_point(point, association, BoundaryAffinity::Downstream, policy));
                 }
@@ -230,8 +229,7 @@ fn compact_switch_maps_match_splice_policies_ranges_and_composition() {
             &text, &format!("x{text}"), vec![Splice::new(0..0, 1).unwrap()]).unwrap();
         let composed = compact.then(&edit).unwrap();
         let expected = oracle.then(&edit).unwrap();
-        for offset in 0..=before.text_len() {
-            let point = before_points[offset];
+        for point in before_points {
             assert_eq!(composed.map_text_point(point, Association::AfterInsertion, BoundaryAffinity::Downstream,
                 DeletionRecovery::PreferFollowingThenPreceding), expected.map_text_point(point,
                 Association::AfterInsertion, BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding));

@@ -10,7 +10,7 @@ fn edit(document: &mut Document, change: StyleDefinitionEdit) {
     .unwrap();
     let intent = match metadata.origin {
         StyleDefinitionOrigin::GeneratedConfiguration => {
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(change))
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(change))
         }
         StyleDefinitionOrigin::SyntheticReadOnly => panic!("fixture style is read-only"),
     };
@@ -159,7 +159,7 @@ fn percentage_character_context_overflow_rejects_configuration_and_source_edits_
             &invalid_sheet, document.projection().document_style()).is_none(),
             "The actual rendered interval overflows even though the Base Paragraph preview is finite");
         let intent = {
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::UpdateCharacter(code),
             ))
         };

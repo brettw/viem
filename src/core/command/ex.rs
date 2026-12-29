@@ -1864,6 +1864,45 @@ fn validate_option_name(name: &str, expression: &str, offset: usize) -> Result<(
     }
 }
 
+/// Read only the supported substitute command's range and pattern while its
+/// delimiters/replacement are still being typed. Execution still uses parse_ex.
+pub(super) fn incremental_substitute(input: &str) -> Option<(Option<ExRange>, String, Option<bool>, Option<u64>)> {
+    if let Ok(ExCommand { range, action: ExAction::Substitute(substitute), .. }) = parse_ex(input) {
+        return Some((range, substitute.pattern, substitute.flags.ignore_case, substitute.count));
+    }
+    let mut parser = Parser::new(input);
+    parser.skip_space();
+    if parser.peek() == Some(':') { parser.bump(); }
+    parser.skip_space();
+    let range = parser.parse_range().ok()?;
+    parser.skip_space();
+    let (name, _) = parser.parse_command_head(range.is_some()).ok()?;
+    if name != CommandName::Substitute { return None; }
+    parser.skip_space();
+    let delimiter = parser.bump()?;
+    if delimiter.is_ascii_alphanumeric() || delimiter.is_whitespace() || matches!(delimiter, '\\' | '"' | '|') { return None; }
+    let (pattern, _, _) = read_delimited(input, parser.at, delimiter);
+    Some((range, pattern, None, None))
+}
+
+fn parse_mark_deletions(args: &str, offset: usize) -> Result<Vec<char>, ExParseError> {
+    let chars: Vec<_> = args.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let mut names = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let first = chars[index];
+        if !super::marks::valid_mark(first) {
+            return Err(ExParseError { offset, kind: ExParseErrorKind::UnexpectedArgument(args.into()) });
+        }
+        if chars.get(index + 1) == Some(&'-') {
+            let last = chars.get(index + 2).copied().filter(|last| ((first.is_ascii_lowercase() && last.is_ascii_lowercase()) || (first.is_ascii_uppercase() && last.is_ascii_uppercase())) && *last >= first)
+                .ok_or_else(|| ExParseError { offset, kind: ExParseErrorKind::UnexpectedArgument(args.into()) })?;
+            names.extend(first..=last); index += 3;
+        } else { names.push(first); index += 1; }
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2377,44 +2416,4 @@ mod tests {
             })
         ));
     }
-}
-
-
-/// Read only the supported substitute command's range and pattern while its
-/// delimiters/replacement are still being typed. Execution still uses parse_ex.
-pub(super) fn incremental_substitute(input: &str) -> Option<(Option<ExRange>, String, Option<bool>, Option<u64>)> {
-    if let Ok(ExCommand { range, action: ExAction::Substitute(substitute), .. }) = parse_ex(input) {
-        return Some((range, substitute.pattern, substitute.flags.ignore_case, substitute.count));
-    }
-    let mut parser = Parser::new(input);
-    parser.skip_space();
-    if parser.peek() == Some(':') { parser.bump(); }
-    parser.skip_space();
-    let range = parser.parse_range().ok()?;
-    parser.skip_space();
-    let (name, _) = parser.parse_command_head(range.is_some()).ok()?;
-    if name != CommandName::Substitute { return None; }
-    parser.skip_space();
-    let delimiter = parser.bump()?;
-    if delimiter.is_ascii_alphanumeric() || delimiter.is_whitespace() || matches!(delimiter, '\\' | '"' | '|') { return None; }
-    let (pattern, _, _) = read_delimited(input, parser.at, delimiter);
-    Some((range, pattern, None, None))
-}
-
-fn parse_mark_deletions(args: &str, offset: usize) -> Result<Vec<char>, ExParseError> {
-    let chars: Vec<_> = args.chars().filter(|ch| !ch.is_whitespace()).collect();
-    let mut names = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        let first = chars[index];
-        if !super::marks::valid_mark(first) {
-            return Err(ExParseError { offset, kind: ExParseErrorKind::UnexpectedArgument(args.into()) });
-        }
-        if chars.get(index + 1) == Some(&'-') {
-            let last = chars.get(index + 2).copied().filter(|last| ((first.is_ascii_lowercase() && last.is_ascii_lowercase()) || (first.is_ascii_uppercase() && last.is_ascii_uppercase())) && *last >= first)
-                .ok_or_else(|| ExParseError { offset, kind: ExParseErrorKind::UnexpectedArgument(args.into()) })?;
-            names.extend(first..=last); index += 3;
-        } else { names.push(first); index += 1; }
-    }
-    Ok(names)
 }

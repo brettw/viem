@@ -133,17 +133,7 @@ impl RegexScanner {
             }
             if self.found.is_some() && (self.next.active.is_empty() || self.at == end) {
                 let slots = self.found.take().unwrap();
-                let matched = RegexMatch {
-                    document: self.snapshot.document(),
-                    revision: self.snapshot.revision(),
-                    captures: slots
-                        .chunks_exact(2)
-                        .map(|pair| match (pair[0], pair[1]) {
-                            (Some(start), Some(end)) => Some(start..end),
-                            _ => None,
-                        })
-                        .collect(),
-                };
+                let matched = RegexMatch::from_slots(&self.snapshot, &slots);
                 let range = matched.range();
                 self.current.clear();
                 self.next.clear();

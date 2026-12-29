@@ -1279,6 +1279,20 @@ pub(super) fn reference(input: &str, attribute: bool) -> Option<(String, usize)>
     }
     None
 }
+
+fn windows_1252(value: u8) -> char {
+    const C1: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    if (0x80..=0x9f).contains(&value) {
+        C1[(value - 0x80) as usize]
+    } else {
+        char::from(value)
+    }
+}
+
 fn decode_references(input: &str, attribute: bool) -> String {
     let mut out = String::new();
     let mut at = 0;
@@ -2273,6 +2287,7 @@ pub(super) fn character_css(properties: &CharacterProperties) -> String {
     }
     declarations.join("; ")
 }
+
 #[cfg(test)]
 mod reference_tests {
     use super::*;
@@ -2346,18 +2361,5 @@ mod reference_tests {
         assert_eq!(reference("&amp;=", true), Some(("&".into(), 5)));
         assert_eq!(reference("&CounterClockwise", false), None);
         assert_eq!(reference("&apos", false), None);
-    }
-}
-
-fn windows_1252(value: u8) -> char {
-    const C1: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
-        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
-        'ž', 'Ÿ',
-    ];
-    if (0x80..=0x9f).contains(&value) {
-        C1[(value - 0x80) as usize]
-    } else {
-        char::from(value)
     }
 }

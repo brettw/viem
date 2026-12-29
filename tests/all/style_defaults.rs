@@ -370,7 +370,7 @@ fn clear_definition(document: &mut Document, id: &StyleId, character: bool) {
         style.block = BlockProperties::default();
         StyleDefinitionEdit::UpdateBlock(style)
     };
-    let intent = StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(edit));
+    let intent = StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(edit));
     document
         .apply_style_request(StyleModelRequest::new(
             document.id(),

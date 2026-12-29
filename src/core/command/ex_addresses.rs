@@ -111,7 +111,7 @@ impl CommandInterpreter {
         let mut resolver = AddressResolver::new(self, document, limits);
         resolver.layout = layout;
         resolver.retained_visual_range = self.command_line_state.as_ref()
-            .and_then(|state| state.retained_visual_range.as_ref());
+            .and_then(|state| state.retained_visual_range.as_deref());
         resolver.resolve(command)
     }
 
@@ -272,9 +272,9 @@ impl<'a> AddressResolver<'a> {
                 let whole_default = matches!(&command.action,
                     ExAction::Sort(_) | ExAction::Retab { .. } | ExAction::Global { .. })
                     && self.interpreter.global_replay_depth == 0;
-                let range = if retained_visual_addresses(command.range.as_ref())
-                    && self.retained_visual_range.is_some() {
-                    let range = self.retained_visual_range.unwrap();
+                let range = if let Some(range) = self.retained_visual_range
+                    .filter(|_| retained_visual_addresses(command.range.as_ref()))
+                {
                     self.validate_range(range)?;
                     range.clone()
                 } else if command.range.is_none() && whole_default {
@@ -723,8 +723,7 @@ impl<'a> AddressResolver<'a> {
             return (range.start.index..=range.end.index).map(|index| self.physical(index)).collect();
         }
         if !range.lines.is_empty() { return Ok(range.lines.clone()); }
-        if self.interpreter.line_mode == LineMode::Visual && self.layout.is_some() {
-            let snapshot = self.layout.unwrap();
+        if let (LineMode::Visual, Some(snapshot)) = (self.interpreter.line_mode, self.layout) {
             if !snapshot.coverage.contains_text_offset(range.start.position.text_offset)
                 || !snapshot.coverage.contains_text_offset(range.end.position.text_offset) {
                 let first = self.presentation_line(range.text.start)?;
@@ -1017,7 +1016,7 @@ mod domain_tests {
         interpreter.visual_anchor = Some(rows[0].text_range.start);
         interpreter.cursor = rows[2].text_range.start;
         assert_eq!(interpreter.enter_visual_ex(&document).status, super::super::CommandStatus::Pending);
-        let retained = interpreter.command_line_state.as_ref().unwrap().retained_visual_range.clone().unwrap();
+        let retained = interpreter.command_line_state.as_ref().unwrap().retained_visual_range.as_deref().unwrap().clone();
         interpreter.line_layout = displayed(&document, 500.0).line_layout;
         let command = super::super::parse_ex("'<,'>y").unwrap();
         let resolved = interpreter.prepare_ex_addresses_with_visual_range(&document, &command,

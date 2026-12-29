@@ -259,7 +259,6 @@ fn latin1_utf16_and_markdown_sources_round_trip_exactly() {
             encoding: VIEM_ENCODING_UTF16_BE,
             format: VIEM_FORMAT_MARKDOWN,
             file_format: VIEM_FILE_FORMAT_UNIX,
-            ..ViemDocumentOptions::default()
         },
     );
     assert_eq!(source_bytes(&utf16_be_markdown, 0), utf16_be_source);
@@ -272,7 +271,6 @@ fn latin1_utf16_and_markdown_sources_round_trip_exactly() {
             encoding: VIEM_ENCODING_UTF8,
             format: VIEM_FORMAT_MARKDOWN,
             file_format: VIEM_FILE_FORMAT_DETECT,
-            ..ViemDocumentOptions::default()
         },
     );
     assert_eq!(

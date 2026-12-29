@@ -1188,7 +1188,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let mut measured_cells = Vec::new();
         let mut materialize = vec![false; column_count];
         let mut column_left = x + table_style.margin_left * view.scale + table_left;
-        for column in 0..column_count {
+        for (column, materialize_cell) in materialize.iter_mut().enumerate() {
             control.checkpoint()?;
             let column_right = column_left + widths.widths[column];
             let owns_anchor = view.horizontal_anchor_offset.is_some_and(|at| {
@@ -1234,7 +1234,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             if !complete {
                 widths.measured.remove(row_index * column_count + column);
             }
-            materialize[column] = true;
+            *materialize_cell = true;
             measured_cells.push(cell);
         }
         let mut budget = if widths.discovery_layout == Some(layout_revision) {

@@ -477,11 +477,10 @@ impl<'a> Grid<'a> {
                 if cell.range.is_empty() && raw.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
                     continue;
                 }
-                if h.markdown {
-                    raw
-                } else if html::tokenize(&raw)
-                    .iter()
-                    .any(|t| matches!(&t.kind,html::TokenKind::Tag(t) if html::block(&t.name)))
+                if h.markdown
+                    || html::tokenize(&raw)
+                        .iter()
+                        .any(|t| matches!(&t.kind, html::TokenKind::Tag(t) if html::block(&t.name)))
                 {
                     raw
                 } else {

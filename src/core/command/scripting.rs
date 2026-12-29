@@ -26,7 +26,7 @@ pub(crate) enum ScriptAction {
         /// Script id for `<SID>` in mappings.
         sid: usize,
         lnum: usize,
-        visual_range: Option<ex_addresses::ResolvedExRange>,
+        visual_range: Option<std::sync::Arc<ex_addresses::ResolvedExRange>>,
     },
     /// Move the cursor to a one-based physical source line and byte column.
     SetCursor {
@@ -92,7 +92,7 @@ impl YankEvent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ScriptPlan {
     pub text: String,
-    pub visual_range: Option<ex_addresses::ResolvedExRange>,
+    pub visual_range: Option<std::sync::Arc<ex_addresses::ResolvedExRange>>,
     /// Command-line text to add to Ex history when the script succeeds.
     pub history: Option<String>,
     /// Autocommand events to fire instead of running `text`, in order, each
@@ -2035,7 +2035,7 @@ impl CommandInterpreter {
         &mut self,
         document: &mut Document,
         command: &str,
-        visual_range: Option<&ex_addresses::ResolvedExRange>,
+        visual_range: Option<std::sync::Arc<ex_addresses::ResolvedExRange>>,
     ) -> CommandOutput {
         if let Some(host) = vimscript::commands::single_host_command(&self.script, command) {
             if let Some(output) = super::options::execute_script_only_command(
@@ -2046,12 +2046,12 @@ impl CommandInterpreter {
             ) {
                 return output;
             }
-            return self.execute_ex_command_with_visual_range(document, &host.text, visual_range);
+            return self.execute_ex_command_with_visual_range(document, &host.text, visual_range.as_deref());
         }
         if self.plan_compound_replay {
             self.pending_replay = Some(ReplayPlan::Script(ScriptPlan {
                 text: command.to_owned(),
-                visual_range: visual_range.cloned(),
+                visual_range,
                 history: (self.global_replay_depth == 0).then(|| command.to_owned()),
                 events: Vec::new(),
                 yank: None,

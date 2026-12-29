@@ -11,6 +11,39 @@ pub(super) struct CodePresentation {
     pub(super) transition: PositionMap,
 }
 
+impl Document {
+    pub(crate) fn code_presentation_change_map(&self) -> Option<&PositionMap> {
+        self.live().code_presentation.as_ref().map(|p| &p.transition)
+    }
+
+    pub(super) fn advance_code_presentation(&mut self, map: &PositionMap) {
+        if self.state().kind != super::ProjectionKind::Literal {
+            self.live_mut().code_presentation = None;
+            return;
+        }
+        let Some(presentation) = self.live_mut().code_presentation.as_mut() else {
+            return;
+        };
+        if presentation
+            .transition
+            .owned_heap_bytes()
+            .saturating_add(map.owned_heap_bytes())
+            > MAX_PRESENTATION_MAP_BYTES
+        {
+            self.live_mut().code_presentation = None;
+            return;
+        }
+        match presentation.transition.then(map) {
+            Ok(transition) if transition.owned_heap_bytes() <= MAX_PRESENTATION_MAP_BYTES => {
+                presentation.transition = transition
+            }
+            // No exact lineage means no presentation reuse. An old numeric
+            // offset is never interpreted in an unrelated source revision.
+            Ok(_) | Err(_) => self.live_mut().code_presentation = None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,38 +125,5 @@ mod tests {
             assert!(map.owned_heap_bytes() <= MAX_PRESENTATION_MAP_BYTES);
         }
         panic!("A long burst of independent edits must evict its optional presentation lineage");
-    }
-}
-
-impl Document {
-    pub(crate) fn code_presentation_change_map(&self) -> Option<&PositionMap> {
-        self.live().code_presentation.as_ref().map(|p| &p.transition)
-    }
-
-    pub(super) fn advance_code_presentation(&mut self, map: &PositionMap) {
-        if self.state().kind != super::ProjectionKind::Literal {
-            self.live_mut().code_presentation = None;
-            return;
-        }
-        let Some(presentation) = self.live_mut().code_presentation.as_mut() else {
-            return;
-        };
-        if presentation
-            .transition
-            .owned_heap_bytes()
-            .saturating_add(map.owned_heap_bytes())
-            > MAX_PRESENTATION_MAP_BYTES
-        {
-            self.live_mut().code_presentation = None;
-            return;
-        }
-        match presentation.transition.then(map) {
-            Ok(transition) if transition.owned_heap_bytes() <= MAX_PRESENTATION_MAP_BYTES => {
-                presentation.transition = transition
-            }
-            // No exact lineage means no presentation reuse. An old numeric
-            // offset is never interpreted in an unrelated source revision.
-            Ok(_) | Err(_) => self.live_mut().code_presentation = None,
-        }
     }
 }

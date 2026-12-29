@@ -1401,7 +1401,7 @@ pub fn compare_values(
         }
         (Value::String(_), Value::String(_)) => compare_strings(left, right, op, ignore_case, regex),
         _ if matches!(op, Match | NoMatch) => compare_strings(left, right, op, ignore_case, regex),
-        (Value::String(_), _) | (_, Value::String(_)) | _ => {
+        _ => {
             let (a, b) = (left.to_number()?, right.to_number()?);
             Ok(match op {
                 Equal => a == b,
@@ -1437,6 +1437,30 @@ fn compare_strings(
         NoMatch => !regex(a.as_bytes(), b.as_bytes(), ignore_case)?,
         Is | IsNot => unreachable!(),
     })
+}
+
+/// Message rendering is separate from String values, which retain raw bytes.
+pub(super) fn echo_display(mut bytes: &[u8]) -> String {
+    let mut out = String::new();
+    while !bytes.is_empty() {
+        let (valid, invalid) = match std::str::from_utf8(bytes) {
+            Ok(s) => (s, 0),
+            Err(e) => (std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap(), e.error_len().unwrap_or(bytes.len() - e.valid_up_to())),
+        };
+        for c in valid.chars() {
+            match c {
+                '\n' | '\t' => out.push(c),
+                '\0'..='\u{1f}' => { out.push('^'); out.push((c as u8 + 64) as char); }
+                '\u{7f}' => out.push_str("^?"),
+                '\u{80}'..='\u{9f}' => out.push_str(&format!("<{:02x}>", c as u32)),
+                _ => out.push(c),
+            }
+        }
+        let end = valid.len() + invalid;
+        for b in &bytes[valid.len()..end] { out.push_str(&format!("<{b:02x}>")); }
+        bytes = &bytes[end..];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1487,28 +1511,4 @@ mod tests {
         assert_eq!(Value::List(recursive.clone()).echo_string(), "[[...]]");
         Value::List(recursive).clear_recursive(&mut Default::default());
     }
-}
-
-/// Message rendering is separate from String values, which retain raw bytes.
-pub(super) fn echo_display(mut bytes: &[u8]) -> String {
-    let mut out = String::new();
-    while !bytes.is_empty() {
-        let (valid, invalid) = match std::str::from_utf8(bytes) {
-            Ok(s) => (s, 0),
-            Err(e) => (std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap(), e.error_len().unwrap_or(bytes.len() - e.valid_up_to())),
-        };
-        for c in valid.chars() {
-            match c {
-                '\n' | '\t' => out.push(c),
-                '\0'..='\u{1f}' => { out.push('^'); out.push((c as u8 + 64) as char); }
-                '\u{7f}' => out.push_str("^?"),
-                '\u{80}'..='\u{9f}' => out.push_str(&format!("<{:02x}>", c as u32)),
-                _ => out.push(c),
-            }
-        }
-        let end = valid.len() + invalid;
-        for b in &bytes[valid.len()..end] { out.push_str(&format!("<{b:02x}>")); }
-        bytes = &bytes[end..];
-    }
-    out
 }

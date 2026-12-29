@@ -322,7 +322,7 @@ enum RuleKind {
     Region {
         starts: Vec<PatternTemplate>,
         ends: Vec<PatternTemplate>,
-        skip: Option<PatternTemplate>,
+        skip: Option<Box<PatternTemplate>>,
         ignore_case: bool,
         keyword: regex::VimKeyword,
     },
@@ -1513,7 +1513,7 @@ impl VimSession {
             }
             compiled_ends.push(p);
         }
-        let skip = skip.as_ref().map(|p| compile(p, "skip")).transpose()?;
+        let skip = skip.as_deref().map(|p| compile(p, "skip")).transpose()?;
         let state = RegionState {
             rule,
             captures,

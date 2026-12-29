@@ -226,7 +226,7 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                 let last = range.end.clone();
                 plan.outcome.frontend_requests.push(ExFrontendRequest::Info(
                     ExInfoRequest::PrintLines {
-                        range: ResolvedExRange {
+                        range: Box::new(ResolvedExRange {
                             document: document.id(),
                             revision: document.revision(),
                             start: last.clone(),
@@ -234,7 +234,7 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                             text: last.text.clone(),
                             source: last.source.clone(),
                             lines: vec![last],
-                        },
+                        }),
                         number: *number,
                         list: *list,
                     },

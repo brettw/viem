@@ -109,6 +109,22 @@ pub struct RegexMatch {
     captures: Vec<Option<Range<usize>>>,
 }
 impl RegexMatch {
+    fn from_slots(snapshot: &HardLineSnapshot, slots: &[Option<usize>]) -> Self {
+        let (pairs, remainder) = slots.as_chunks::<2>();
+        debug_assert!(remainder.is_empty());
+        Self {
+            document: snapshot.document(),
+            revision: snapshot.revision(),
+            captures: pairs
+                .iter()
+                .map(|&pair| match pair {
+                    [Some(start), Some(end)] => Some(start..end),
+                    _ => None,
+                })
+                .collect(),
+        }
+    }
+
     pub fn range(&self) -> Range<usize> {
         self.captures[0].clone().expect("capture zero is complete")
     }
@@ -464,17 +480,7 @@ impl CompiledRegex {
             std::mem::swap(&mut current, &mut next);
             next.clear();
         }
-        Ok(found.map(|slots| RegexMatch {
-            document: input.snapshot.document(),
-            revision: input.snapshot.revision(),
-            captures: slots
-                .chunks_exact(2)
-                .map(|pair| match (pair[0], pair[1]) {
-                    (Some(start), Some(end)) => Some(start..end),
-                    _ => None,
-                })
-                .collect(),
-        }))
+        Ok(found.map(|slots| RegexMatch::from_slots(input.snapshot, &slots)))
     }
 
     pub fn find_all(

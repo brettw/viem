@@ -1049,7 +1049,7 @@ pub struct Core<P: TextMeasurementProvider> {
 enum InputPanicStage {
     BeforeDispatch,
     AfterDispatch,
-    NestedAfterDispatch,
+    AfterNestedCommand,
 }
 
 #[derive(Clone, Debug)]
@@ -1118,14 +1118,14 @@ enum ReplayFrame {
 }
 
 #[derive(Debug)]
-enum ReplayAction {
+enum ReplayAction<'a> {
     Input {
         event: InputEvent,
         ex_normal: bool,
         remap: bool,
     },
     RunScript,
-    BeginExNormalLine(ExNormalTarget),
+    BeginExNormalLine(&'a ExNormalTarget),
     FinishExNormalLine,
     PopFrame,
 }
@@ -1926,10 +1926,10 @@ impl<P: TextMeasurementProvider> Core<P> {
 
         let (path, force, range, quit_after_success) = match request {
             ExFileRequest::Write { path, force, range } => {
-                (path.as_deref(), *force, range.as_ref(), false)
+                (path.as_deref(), *force, range.as_deref(), false)
             }
             ExFileRequest::WriteQuit { path, force, range } => {
-                (path.as_deref(), *force, range.as_ref(), true)
+                (path.as_deref(), *force, range.as_deref(), true)
             }
             ExFileRequest::Xit { path: None, force } if !self.document.is_dirty() => {
                 return Ok(PreparedExFileRequest::Host(tagged(ExFileRequest::Quit {
@@ -2054,8 +2054,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             _ => false,
         };
 
-        if targets_current_binding && range.is_some() && !range_is_whole_document && !force {
-            let range = range.expect("partial current write has an explicit range");
+        if let Some(range) =
+            range.filter(|_| targets_current_binding && !range_is_whole_document && !force)
+        {
             return Err(CoreError::PartialCurrentWriteRequiresForce {
                 range: crate::command::ex_execute::HardLineRange {
                     start: range.start.index,
@@ -6240,7 +6241,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         Ok(StyleModelRequest::new(
             document,
             revision,
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 definition_edit,
             )),
         ))
@@ -6648,7 +6649,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             return;
         }
         self.input_panic = None;
-        if stage == InputPanicStage::NestedAfterDispatch {
+        if stage == InputPanicStage::AfterNestedCommand {
             let _abandoned = self.document.begin_command_checkpoint();
             self.document.insert(0, "abandoned").unwrap();
         }
@@ -7590,7 +7591,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 #[cfg(test)]
                 self.inject_input_panic(&panic_event, InputPanicStage::AfterDispatch);
                 #[cfg(test)]
-                self.inject_input_panic(&panic_event, InputPanicStage::NestedAfterDispatch);
+                self.inject_input_panic(&panic_event, InputPanicStage::AfterNestedCommand);
                 result
             }))
             .unwrap_or(Err(CoreError::InputPanic))
@@ -9016,6 +9017,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                         _ => None,
                     })
                     .or(previous_register);
+                let bound_target;
                 let action = loop {
                     let Some(frame) = frames.last_mut() else {
                         break ReplayAction::PopFrame;
@@ -9071,7 +9073,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                                 };
                                 *line_started = true;
                                 *event = 0;
-                                break ReplayAction::BeginExNormalLine(bound);
+                                bound_target = bound;
+                                break ReplayAction::BeginExNormalLine(&bound_target);
                             }
                             if *event < plan.events.len() {
                                 let next = plan.events[*event].clone();
@@ -9169,7 +9172,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                             accumulator.command_mut().status = CommandStatus::Complete;
                         }
                     }
-                    ReplayAction::BeginExNormalLine(target) => {
+                    ReplayAction::BeginExNormalLine(&target) => {
                         if frames.iter().any(|frame| matches!(frame, ReplayFrame::ExNormal { plan, .. } if plan.global)) {
                             global_started.get_or_insert_with(std::time::Instant::now);
                         } else {
@@ -12631,7 +12634,7 @@ mod tests {
         for stage in [
             InputPanicStage::BeforeDispatch,
             InputPanicStage::AfterDispatch,
-            InputPanicStage::NestedAfterDispatch,
+            InputPanicStage::AfterNestedCommand,
         ] {
             let mut core = Core::new(Document::new("abc"));
             let writer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
@@ -12740,7 +12743,7 @@ mod tests {
             .set_cursor(&core.document, 2));
         core.input_panic = Some((
             InputEvent::Key(Key::Char('~')),
-            InputPanicStage::NestedAfterDispatch,
+            InputPanicStage::AfterNestedCommand,
         ));
 
         core.handle(view, key('@')).unwrap();

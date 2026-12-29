@@ -1278,7 +1278,7 @@ pub(super) fn pipe_grid(
 }
 
 enum Child<'a> {
-    Html(Grid),
+    Html(Box<Grid>),
     Pipe(&'a crate::document::markdown_tables::TableSyntax),
 }
 
@@ -1346,7 +1346,7 @@ impl MarkdownBuilder<'_> {
         let input = self.input;
         let mut children: Vec<_> = grids
             .into_iter()
-            .map(|g| (g.whole.clone(), Child::Html(g)))
+            .map(|g| (g.whole.clone(), Child::Html(Box::new(g))))
             .collect();
         let syntax = self.source_syntax;
         if !self.in_table && !syntax.tables.is_empty() {
@@ -1388,7 +1388,7 @@ impl MarkdownBuilder<'_> {
                 self.grid_boundary(hard);
             }
             nested.push(match child {
-                Child::Html(child) => self.grid(child, BlockKind::Paragraph, 0, hard),
+                Child::Html(child) => self.grid(*child, BlockKind::Paragraph, 0, hard),
                 Child::Pipe(pipe) => pipe_grid(self, pipe, |_| BlockKind::Paragraph, 0, hard),
             });
             // Child cells own their text within the outer block. Register

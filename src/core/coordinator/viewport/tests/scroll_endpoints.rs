@@ -149,7 +149,7 @@ fn explicit_paging_preserves_scrollbar_extent_when_trailing_space_exceeds_the_vi
             let mut heading = document.projection().style_sheet().block_style(&"Heading1".into()).unwrap().clone();
             heading.block.margin_bottom = Some(200.);
             document.apply_style_request(StyleModelRequest::new(document.id(), document.revision(),
-                StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(heading))))).unwrap();
+                StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(heading))))).unwrap();
         }
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 300., 80.);

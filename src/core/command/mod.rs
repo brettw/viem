@@ -432,6 +432,13 @@ impl CommandOutput {
         }
     }
 
+    fn error(message: String) -> Self {
+        Self {
+            status: CommandStatus::Error(message),
+            ..Self::complete()
+        }
+    }
+
     fn pending() -> Self {
         Self {
             status: CommandStatus::Pending,
@@ -763,7 +770,7 @@ struct CommandLineState {
     return_mode: Mode,
     count: usize,
     operator: Option<PendingOperator>,
-    retained_visual_range: Option<ex_addresses::ResolvedExRange>,
+    retained_visual_range: Option<std::sync::Arc<ex_addresses::ResolvedExRange>>,
     incremental_navigation: Vec<SearchDirection>,
     incremental_navigation_input: Option<String>,
 }
@@ -817,7 +824,7 @@ enum EditSessionStep {
     UndoBreak,
     JoinedHorizontalMove(isize),
     LiteralText(String),
-    TypingStyle(typing_style::TypingStyle),
+    TypingStyle(typing_style::RepeatedTypingStyle),
     Text(RegisterValue),
     ListEnter,
     ListParagraph,
@@ -13326,7 +13333,7 @@ impl CommandInterpreter {
         &self,
         document: &Document,
         step: &EditSessionStep,
-    ) -> Result<Range<usize>, CommandOutput> {
+    ) -> Result<Range<usize>, String> {
         let snapshot = document.hard_line_snapshot();
         let line = snapshot
             .line_at_offset(self.cursor)
@@ -13368,10 +13375,7 @@ impl CommandInterpreter {
                 }
                 range
             })
-            .map_err(|error| CommandOutput {
-                status: CommandStatus::Error(format!("Insert {name} motion failed: {error:?}")),
-                ..CommandOutput::complete()
-            })
+            .map_err(|error| format!("Insert {name} motion failed: {error:?}"))
     }
 
     fn insert_delete_motion(
@@ -13385,7 +13389,7 @@ impl CommandInterpreter {
         self.invalidate_replace_restoration();
         match self.insert_delete_motion_range(document, &step) {
             Ok(range) => self.delete_insert_mode_range(document, range, step),
-            Err(output) => Ok(output),
+            Err(message) => Ok(CommandOutput::error(message)),
         }
     }
 
@@ -16067,7 +16071,7 @@ impl CommandInterpreter {
         self.enter_command_line(CommandLineKind::Ex);
         let state = self.command_line_state.as_mut().unwrap();
         state.buffer.set("'<,'>".into());
-        state.retained_visual_range = Some(retained);
+        state.retained_visual_range = Some(std::sync::Arc::new(retained));
         CommandOutput {
             mode_changed: true,
             ..CommandOutput::pending()
@@ -16172,7 +16176,7 @@ impl CommandInterpreter {
                     let output = self.execute_script_action(
                         document,
                         action.clone(),
-                        state.retained_visual_range.as_ref(),
+                        state.retained_visual_range.as_deref(),
                     );
                     if matches!(output.status, CommandStatus::NeedsMoreLayout(_)) {
                         self.script_action = Some(action);
@@ -16193,7 +16197,7 @@ impl CommandInterpreter {
                     self.last_command_line = Some(command.clone());
                 }
                 let mut output =
-                    self.submit_ex_line(document, &command, state.retained_visual_range.as_ref());
+                    self.submit_ex_line(document, &command, state.retained_visual_range.clone());
                 if self
                     .pending_replay
                     .as_ref()

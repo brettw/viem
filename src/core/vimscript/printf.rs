@@ -310,6 +310,15 @@ fn c_exponent(value: f64, precision: usize, upper: bool) -> String {
     format!("{mantissa}{}{sign}{:02}", if upper { 'E' } else { 'e' }, exponent.unsigned_abs())
 }
 
+fn star_position(spec: &[u8], at: &mut usize) -> Option<usize> {
+    let start = *at;
+    while spec.get(*at).is_some_and(u8::is_ascii_digit) { *at += 1; }
+    if *at > start && spec.get(*at) == Some(&b'$') {
+        let n = std::str::from_utf8(&spec[start..*at]).ok()?.parse::<usize>().ok()?;
+        *at += 1; Some(n.saturating_sub(1))
+    } else { *at = start; None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,7 +350,7 @@ mod tests {
         assert_eq!(fmt("%#x", vec![255.into()]), "0xff");
         assert_eq!(fmt("%s-%s", vec!["a".into(), Value::list(vec![1.into()])]), "a-[1]");
         assert_eq!(fmt("%.2s", vec!["abcdef".into()]), "ab");
-        assert_eq!(fmt("%.3f", vec![Value::Float(3.14159)]), "3.142");
+        assert_eq!(fmt("%.3f", vec![Value::Float(std::f64::consts::PI)]), "3.142");
         assert_eq!(fmt("%e", vec![Value::Float(1234.5)]), "1.234500e+03");
         assert_eq!(fmt("%g", vec![Value::Float(0.0001)]), "1.0e-4");
         assert_eq!(fmt("%g", vec![Value::Float(100000.0)]), "100000.0");
@@ -353,13 +362,4 @@ mod tests {
         assert_eq!(fmt("%2$s %1$s", vec!["a".into(), "b".into()]), "b a");
         assert_eq!(fmt("100%%", vec![]), "100%");
     }
-}
-
-fn star_position(spec: &[u8], at: &mut usize) -> Option<usize> {
-    let start = *at;
-    while spec.get(*at).is_some_and(u8::is_ascii_digit) { *at += 1; }
-    if *at > start && spec.get(*at) == Some(&b'$') {
-        let n = std::str::from_utf8(&spec[start..*at]).ok()?.parse::<usize>().ok()?;
-        *at += 1; Some(n.saturating_sub(1))
-    } else { *at = start; None }
 }

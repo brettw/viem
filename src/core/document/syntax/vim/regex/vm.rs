@@ -413,12 +413,7 @@ impl Program {
                 VimRegexMatch {
                     start: thread.slots[0],
                     end: thread.position,
-                    captures: thread.slots[..(self.groups + 1) * 2]
-                        .chunks_exact(2)
-                        .map(|pair| {
-                            (pair[0] != UNSET && pair[1] != UNSET).then_some(pair[0]..pair[1])
-                        })
-                        .collect(),
+                    captures: super::capture_ranges(&thread.slots[..(self.groups + 1) * 2]),
                 }
             }));
             c.result = Some(result.clone());

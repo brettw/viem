@@ -339,7 +339,7 @@ pub(crate) fn define(
     };
     let Some(frame) = rt.current_frame() else {
         return CommandOutcome {
-            next: Next::NextLine,
+            next: Next::Line,
             result: Err(VimError::new(1318, "Class requires a script").into()),
         };
     };
@@ -348,7 +348,7 @@ pub(crate) fn define(
         Ok(end) => end,
         Err(error) => {
             return CommandOutcome {
-                next: Next::NextLine,
+                next: Next::Line,
                 result: Err(error.into()),
             }
         }
@@ -569,7 +569,7 @@ fn build(
             }
             let constant = !text.starts_with("var ");
             let deep_constant = text.starts_with("const ");
-            let src = text[text.find(' ').unwrap() + 1..].as_bytes();
+            let src = text.split_once(' ').unwrap().1.as_bytes();
             let mut pos = 0;
             while src.get(pos).is_some_and(|b| super::expr::is_name_char(*b)) {
                 pos += 1;
@@ -652,8 +652,8 @@ fn build(
                     .into());
                 }
             } else {
-                let other = if name.starts_with('_') {
-                    name[1..].to_string()
+                let other = if let Some(stripped) = name.strip_prefix('_') {
+                    stripped.to_string()
                 } else {
                     format!("_{name}")
                 };

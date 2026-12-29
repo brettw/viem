@@ -16,6 +16,356 @@ pub struct LineNumberRegion {
     pub diff_side: Option<crate::diff::Side>,
 }
 
+impl<P: TextMeasurementProvider> Core<P> {
+    pub fn number(&self, id: ViewId) -> Result<bool, CoreError> {
+        Ok(self
+            .views
+            .get(&id)
+            .ok_or(CoreError::UnknownView(id))?
+            .commands
+            .number())
+    }
+    /// A presentation preference; native gutter sizing owns any width change.
+    pub fn set_number(&mut self, id: ViewId, enabled: bool) -> Result<(), CoreError> {
+        self.views
+            .get_mut(&id)
+            .ok_or(CoreError::UnknownView(id))?
+            .commands
+            .set_number(enabled);
+        Ok(())
+    }
+    pub fn current_physical_source_line(&self, id: ViewId) -> Result<usize, CoreError> {
+        let view = self.views.get(&id).ok_or(CoreError::UnknownView(id))?;
+        let index = if view.composition_layout.is_some() {
+            let overlay = self.composition_overlay(id)?.ok_or(LayoutError::NoRows)?;
+            self.document.physical_line_indexes_in_text(
+                overlay.replacement_range().start..overlay.replacement_range().start,
+            )?[0]
+        } else {
+            view.commands.physical_display_source_line_index(&self.document)?
+        };
+        Ok((index + 1).min(self.document.physical_line_count()?))
+    }
+    /// No text decoding or layout is performed. Only installed regional rows
+    /// and logarithmic provenance/source-line indexes are consulted.
+    pub fn line_number_regions(&self, id: ViewId) -> Result<Vec<LineNumberRegion>, CoreError> {
+        let view = self.views.get(&id).ok_or(CoreError::UnknownView(id))?;
+        if !view.commands.number() {
+            return Ok(Vec::new());
+        }
+        let layout = view.composition_layout.as_ref().unwrap_or(&view.layout);
+        let overlay = if view.composition_layout.is_some() {
+            self.composition_overlay(id)?
+        } else {
+            None
+        };
+        let snapshot = current_snapshot_for_layout(
+            &self.document,
+            layout,
+            inspect_layout_provider(&view.engine),
+        )
+        .ok_or(LayoutError::NoRows)?;
+        let (caret_offset, caret_affinity) = overlay.as_ref().map_or_else(
+            || {
+                let position = view.commands.visual_position().unwrap_or_else(|| {
+                    crate::command::layout_motion::VisualPosition {
+                        text_offset: view.commands.cursor(),
+                        affinity: view.commands.boundary_affinity(),
+                    }
+                });
+                (position.text_offset, position.affinity)
+            },
+            |overlay| (
+                overlay.selected_range_in_overlay().end,
+                BoundaryAffinity::Downstream,
+            ),
+        );
+        let current_row = snapshot
+            .logical_endpoint_geometry(caret_offset, caret_affinity)
+            .or_else(|error| match error {
+                LayoutError::NotACaretStop { .. } => snapshot.logical_endpoint_geometry(
+                    caret_offset,
+                    match caret_affinity {
+                        BoundaryAffinity::Upstream => BoundaryAffinity::Downstream,
+                        BoundaryAffinity::Downstream => BoundaryAffinity::Upstream,
+                    },
+                ),
+                error => Err(error),
+            })
+            .ok()
+            .map(|geometry| geometry.row_index);
+        let mut bands = BTreeMap::<usize, LineNumberRegion>::new();
+        let diff = layout.presentation_overlays(self.document.id(), self.document.revision()).diff;
+        let source_line_count = self.document.presented_source_line_number_count();
+        // Text and Code project exactly one hard line per physical source
+        // line. An IME/completion overlay can insert temporary line breaks.
+        let literal_ordinals = self.document.format().is_literal() && overlay.is_none();
+        let has_horizontal_materialization = snapshot.has_horizontal_materialization();
+        let mut hard_lines = BTreeMap::<usize, PartialHardLineNumbers>::new();
+        for (row_index, row) in snapshot.rows.iter().enumerate() {
+            if diff.is_some_and(|diff| diff.is_gap(row.hard_line_range.start)) { continue; }
+            if row.table_cell.is_none() {
+                let line = hard_lines.entry(row.hard_line_index).or_insert_with(|| {
+                    PartialHardLineNumbers {
+                        range: row.hard_line_range.clone(),
+                        has_first: false,
+                        has_last: false,
+                        first_row: row_index,
+                        last_row: row_index,
+                        source_lines: Default::default(),
+                    }
+                });
+                line.has_first |=
+                    row.text_range.start == row.hard_line_range.start && !row.wrapped_from_previous;
+                line.has_last |=
+                    row.text_range.end == row.hard_line_range.end && !row.wraps_to_next;
+                line.last_row = row_index;
+            }
+            // A horizontally sliced unwrapped row can name an enormous hard
+            // line while retaining only local clusters. Query those contributors,
+            // never the unseen logical hull between distant cached fragments.
+            let mut indexes = std::collections::BTreeSet::new();
+            if literal_ordinals {
+                indexes.insert(row.hard_line_index);
+            } else if row.clusters.is_empty() {
+                indexes.extend(physical_indexes_for_presentation_range(
+                    &self.document,
+                    row.text_range.start..row.text_range.start,
+                    overlay.as_ref(),
+                )?);
+            } else {
+                for cluster in &row.clusters {
+                    indexes.extend(physical_indexes_for_presentation_range(
+                        &self.document,
+                        cluster.text_range.clone(),
+                        overlay.as_ref(),
+                    )?);
+                }
+                if row.table_cell.is_none()
+                    && !row.wrapped_from_previous
+                    && !row.wraps_to_next
+                    && has_horizontal_materialization
+                {
+                    // An unwrapped row keeps its complete logical range even
+                    // when horizontal refinement only installs later glyphs.
+                    // Its leading physical ordinal is still the number shown.
+                    indexes.extend(physical_indexes_for_presentation_range(
+                        &self.document,
+                        row.text_range.start..row.text_range.start,
+                        overlay.as_ref(),
+                    )?);
+                }
+            }
+            if let Some(cell) = &row.table_cell {
+                // A cell's empty final visual line may map to the hidden
+                // delimiter row at the table boundary. Every visual fragment
+                // belongs to its semantic row's physical source line.
+                if let Some(source_row) = self.document.projection().table_at(cell.text_range.start)
+                    .filter(|table| table.id == cell.table_id)
+                    .and_then(|table| table.rows.get(cell.row))
+                {
+                    indexes.clear();
+                    indexes.insert(self.document.physical_line_at_source(source_row.source_range.start)?.index);
+                }
+            }
+            let Some(index) = indexes
+                .iter()
+                .copied()
+                .find(|index| *index < source_line_count)
+            else {
+                continue;
+            };
+            if let Some(line) = hard_lines
+                .get_mut(&row.hard_line_index)
+                .filter(|_| row.table_cell.is_none())
+            {
+                line.source_lines.insert(index);
+            }
+            let bounds = row
+                .table_cell
+                .as_ref()
+                .map_or(row.y..row.y + row.height(), |cell| {
+                    cell.rect.y..cell.rect.y + cell.rect.height
+                });
+            // Folded prose can put several physical source lines on one
+            // visual row. Its earliest contributor owns the whole row;
+            // subsequent contributors must not add extra, smaller numbers.
+            let entry = bands.entry(index).or_insert(LineNumberRegion {
+                source_line: index + 1,
+                top: bounds.start,
+                bottom: bounds.end,
+                estimated: false,
+                current: false,
+                diff_side: diff.filter(|d| d.changes_line_at(row.hard_line_range.start))
+                    .map(|d| if d.added { crate::diff::Side::New } else { crate::diff::Side::Base }),
+            });
+            entry.top = entry.top.min(bounds.start);
+            entry.bottom = entry.bottom.max(bounds.end);
+            entry.current |= current_row == Some(row_index);
+        }
+        // A regional paragraph can contain several physical source lines and
+        // only a slice of their wraps. Recover each contributing line's full
+        // projected extent through indexes, then extrapolate offscreen row
+        // placement from the installed checkpoint geometry. Never shape or
+        // walk the unseen paragraph to obtain a gutter band.
+        for (index, line) in hard_lines {
+            if line.has_first && line.has_last {
+                continue;
+            }
+            let first_row = &snapshot.rows[line.first_row];
+            let last_row = &snapshot.rows[line.last_row];
+            let prefix = layout
+                .hard_line_prefix_height(index)
+                .map_err(LayoutError::HeightIndex)?;
+            let height = layout
+                .hard_line_range_height(index..index + 1)
+                .map_err(LayoutError::HeightIndex)?;
+            let (before, after, after_exact) = snapshot
+                .hard_line_text_band_insets(index)
+                .unwrap_or((0., 0., false));
+            let text_top = if line.has_first {
+                first_row.y
+            } else {
+                prefix.height() as f32 + before
+            };
+            let known_bottom = last_row.y + last_row.height();
+            let text_bottom = if line.has_last {
+                known_bottom
+            } else if height.is_exact() && after_exact {
+                (prefix.height() + height.height()) as f32 - after
+            } else {
+                // Height indexes begin with a generic per-hard-line estimate.
+                // A checkpoint already knows the advance through its consumed
+                // prefix, so project that density over the whole hard line.
+                let consumed = last_row
+                    .text_range
+                    .end
+                    .saturating_sub(line.range.start)
+                    .max(1);
+                text_top + (known_bottom - text_top) * line.range.len() as f32 / consumed as f32
+            }
+            .max(known_bottom);
+            for physical in line.source_lines {
+                let Some(extent) = self.document.physical_line_projected_extent(physical) else {
+                    continue;
+                };
+                let extent = presentation_range_for_base_extent(extent, overlay.as_ref());
+                let start = extent.start.max(line.range.start).min(line.range.end);
+                let end = extent.end.max(start).min(line.range.end);
+                let Some(band) = bands.get_mut(&physical) else {
+                    continue;
+                };
+                let rows = &snapshot.rows[line.first_row..=line.last_row];
+                let covered = |offset| {
+                    let at = rows.partition_point(|row| row.text_range.end < offset);
+                    rows.get(at).is_some_and(|row| {
+                        row.text_range.start <= offset && offset <= row.text_range.end
+                    })
+                };
+                let has_start = covered(start);
+                let has_end = covered(end);
+                let at = |offset: usize| {
+                    text_top
+                        + (text_bottom - text_top) * offset.saturating_sub(line.range.start) as f32
+                            / line.range.len().max(1) as f32
+                };
+                if !has_start {
+                    band.top = band.top.min(at(start));
+                }
+                if !has_end {
+                    band.bottom = band.bottom.max(at(end));
+                }
+                band.estimated |= !has_start || !has_end;
+            }
+        }
+        let visible = LayoutRect {
+            x: 0.0,
+            y: layout.viewport_top(),
+            width: layout.width(),
+            height: layout.height(),
+        };
+        Ok(bands
+            .into_values()
+            .filter(|band| band.top < visible.y + visible.height && band.bottom > visible.y)
+            .collect())
+    }
+}
+
+struct PartialHardLineNumbers {
+    range: std::ops::Range<usize>,
+    has_first: bool,
+    has_last: bool,
+    first_row: usize,
+    last_row: usize,
+    source_lines: std::collections::BTreeSet<usize>,
+}
+
+fn presentation_range_for_base_extent(
+    range: std::ops::Range<usize>,
+    overlay: Option<&CompositionOverlay>,
+) -> std::ops::Range<usize> {
+    let Some(overlay) = overlay else {
+        return range;
+    };
+    let marked = overlay.marked_range();
+    let start = overlay
+        .overlay_offset_for_base_boundary(range.start, Association::BeforeInsertion)
+        .unwrap_or(marked.start);
+    let end = overlay
+        .overlay_offset_for_base_boundary(range.end, Association::AfterInsertion)
+        .unwrap_or(marked.end);
+    start.min(end)..start.max(end)
+}
+
+/// Preview payloads are disposable. Their glyphs stay owned by the physical
+/// source line at the replacement start, while unchanged suffixes retain exact
+/// source provenance. At most three local ranges are returned for one cluster.
+fn base_ranges_for_presentation(
+    range: std::ops::Range<usize>,
+    overlay: Option<&CompositionOverlay>,
+) -> Vec<std::ops::Range<usize>> {
+    let Some(overlay) = overlay else {
+        return vec![range];
+    };
+    let marked = overlay.marked_range();
+    let replaced = overlay.replacement_range();
+    if range.is_empty() {
+        let at = if range.start < marked.start {
+            range.start
+        } else if range.start > marked.end {
+            replaced.end + range.start - marked.end
+        } else {
+            replaced.start
+        };
+        return vec![at..at];
+    }
+    let mut result = Vec::with_capacity(3);
+    if range.start < marked.start {
+        result.push(range.start..range.end.min(marked.start));
+    }
+    if range.start < marked.end && marked.start < range.end {
+        result.push(replaced.start..replaced.start);
+    }
+    if range.end > marked.end {
+        result.push(
+            replaced.end + range.start.max(marked.end) - marked.end
+                ..replaced.end + range.end - marked.end,
+        );
+    }
+    result
+}
+fn physical_indexes_for_presentation_range(
+    document: &Document,
+    range: std::ops::Range<usize>,
+    overlay: Option<&CompositionOverlay>,
+) -> Result<Vec<usize>, DocumentError> {
+    let mut indexes = std::collections::BTreeSet::new();
+    for range in base_ranges_for_presentation(range, overlay) {
+        indexes.extend(document.physical_line_indexes_in_text(range)?);
+    }
+    Ok(indexes.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,354 +892,4 @@ mod tests {
         );
         assert!(!core.number(replacement).unwrap());
     }
-}
-
-impl<P: TextMeasurementProvider> Core<P> {
-    pub fn number(&self, id: ViewId) -> Result<bool, CoreError> {
-        Ok(self
-            .views
-            .get(&id)
-            .ok_or(CoreError::UnknownView(id))?
-            .commands
-            .number())
-    }
-    /// A presentation preference; native gutter sizing owns any width change.
-    pub fn set_number(&mut self, id: ViewId, enabled: bool) -> Result<(), CoreError> {
-        self.views
-            .get_mut(&id)
-            .ok_or(CoreError::UnknownView(id))?
-            .commands
-            .set_number(enabled);
-        Ok(())
-    }
-    pub fn current_physical_source_line(&self, id: ViewId) -> Result<usize, CoreError> {
-        let view = self.views.get(&id).ok_or(CoreError::UnknownView(id))?;
-        let index = if view.composition_layout.is_some() {
-            let overlay = self.composition_overlay(id)?.ok_or(LayoutError::NoRows)?;
-            self.document.physical_line_indexes_in_text(
-                overlay.replacement_range().start..overlay.replacement_range().start,
-            )?[0]
-        } else {
-            view.commands.physical_display_source_line_index(&self.document)?
-        };
-        Ok((index + 1).min(self.document.physical_line_count()?))
-    }
-    /// No text decoding or layout is performed. Only installed regional rows
-    /// and logarithmic provenance/source-line indexes are consulted.
-    pub fn line_number_regions(&self, id: ViewId) -> Result<Vec<LineNumberRegion>, CoreError> {
-        let view = self.views.get(&id).ok_or(CoreError::UnknownView(id))?;
-        if !view.commands.number() {
-            return Ok(Vec::new());
-        }
-        let layout = view.composition_layout.as_ref().unwrap_or(&view.layout);
-        let overlay = if view.composition_layout.is_some() {
-            self.composition_overlay(id)?
-        } else {
-            None
-        };
-        let snapshot = current_snapshot_for_layout(
-            &self.document,
-            layout,
-            inspect_layout_provider(&view.engine),
-        )
-        .ok_or(LayoutError::NoRows)?;
-        let (caret_offset, caret_affinity) = overlay.as_ref().map_or_else(
-            || {
-                let position = view.commands.visual_position().unwrap_or_else(|| {
-                    crate::command::layout_motion::VisualPosition {
-                        text_offset: view.commands.cursor(),
-                        affinity: view.commands.boundary_affinity(),
-                    }
-                });
-                (position.text_offset, position.affinity)
-            },
-            |overlay| (
-                overlay.selected_range_in_overlay().end,
-                BoundaryAffinity::Downstream,
-            ),
-        );
-        let current_row = snapshot
-            .logical_endpoint_geometry(caret_offset, caret_affinity)
-            .or_else(|error| match error {
-                LayoutError::NotACaretStop { .. } => snapshot.logical_endpoint_geometry(
-                    caret_offset,
-                    match caret_affinity {
-                        BoundaryAffinity::Upstream => BoundaryAffinity::Downstream,
-                        BoundaryAffinity::Downstream => BoundaryAffinity::Upstream,
-                    },
-                ),
-                error => Err(error),
-            })
-            .ok()
-            .map(|geometry| geometry.row_index);
-        let mut bands = BTreeMap::<usize, LineNumberRegion>::new();
-        let diff = layout.presentation_overlays(self.document.id(), self.document.revision()).diff;
-        let source_line_count = self.document.presented_source_line_number_count();
-        // Text and Code project exactly one hard line per physical source
-        // line. An IME/completion overlay can insert temporary line breaks.
-        let literal_ordinals = self.document.format().is_literal() && overlay.is_none();
-        let has_horizontal_materialization = snapshot.has_horizontal_materialization();
-        let mut hard_lines = BTreeMap::<usize, PartialHardLineNumbers>::new();
-        for (row_index, row) in snapshot.rows.iter().enumerate() {
-            if diff.is_some_and(|diff| diff.is_gap(row.hard_line_range.start)) { continue; }
-            if row.table_cell.is_none() {
-                let line = hard_lines.entry(row.hard_line_index).or_insert_with(|| {
-                    PartialHardLineNumbers {
-                        range: row.hard_line_range.clone(),
-                        has_first: false,
-                        has_last: false,
-                        first_row: row_index,
-                        last_row: row_index,
-                        source_lines: Default::default(),
-                    }
-                });
-                line.has_first |=
-                    row.text_range.start == row.hard_line_range.start && !row.wrapped_from_previous;
-                line.has_last |=
-                    row.text_range.end == row.hard_line_range.end && !row.wraps_to_next;
-                line.last_row = row_index;
-            }
-            // A horizontally sliced unwrapped row can name an enormous hard
-            // line while retaining only local clusters. Query those contributors,
-            // never the unseen logical hull between distant cached fragments.
-            let mut indexes = std::collections::BTreeSet::new();
-            if literal_ordinals {
-                indexes.insert(row.hard_line_index);
-            } else if row.clusters.is_empty() {
-                indexes.extend(physical_indexes_for_presentation_range(
-                    &self.document,
-                    row.text_range.start..row.text_range.start,
-                    overlay.as_ref(),
-                )?);
-            } else {
-                for cluster in &row.clusters {
-                    indexes.extend(physical_indexes_for_presentation_range(
-                        &self.document,
-                        cluster.text_range.clone(),
-                        overlay.as_ref(),
-                    )?);
-                }
-                if row.table_cell.is_none()
-                    && !row.wrapped_from_previous
-                    && !row.wraps_to_next
-                    && has_horizontal_materialization
-                {
-                    // An unwrapped row keeps its complete logical range even
-                    // when horizontal refinement only installs later glyphs.
-                    // Its leading physical ordinal is still the number shown.
-                    indexes.extend(physical_indexes_for_presentation_range(
-                        &self.document,
-                        row.text_range.start..row.text_range.start,
-                        overlay.as_ref(),
-                    )?);
-                }
-            }
-            if let Some(cell) = &row.table_cell {
-                // A cell's empty final visual line may map to the hidden
-                // delimiter row at the table boundary. Every visual fragment
-                // belongs to its semantic row's physical source line.
-                if let Some(source_row) = self.document.projection().table_at(cell.text_range.start)
-                    .filter(|table| table.id == cell.table_id)
-                    .and_then(|table| table.rows.get(cell.row))
-                {
-                    indexes.clear();
-                    indexes.insert(self.document.physical_line_at_source(source_row.source_range.start)?.index);
-                }
-            }
-            let Some(index) = indexes
-                .iter()
-                .copied()
-                .find(|index| *index < source_line_count)
-            else {
-                continue;
-            };
-            if let Some(line) = hard_lines
-                .get_mut(&row.hard_line_index)
-                .filter(|_| row.table_cell.is_none())
-            {
-                line.source_lines.insert(index);
-            }
-            let bounds = row
-                .table_cell
-                .as_ref()
-                .map_or(row.y..row.y + row.height(), |cell| {
-                    cell.rect.y..cell.rect.y + cell.rect.height
-                });
-            // Folded prose can put several physical source lines on one
-            // visual row. Its earliest contributor owns the whole row;
-            // subsequent contributors must not add extra, smaller numbers.
-            let entry = bands.entry(index).or_insert(LineNumberRegion {
-                source_line: index + 1,
-                top: bounds.start,
-                bottom: bounds.end,
-                estimated: false,
-                current: false,
-                diff_side: diff.filter(|d| d.changes_line_at(row.hard_line_range.start))
-                    .map(|d| if d.added { crate::diff::Side::New } else { crate::diff::Side::Base }),
-            });
-            entry.top = entry.top.min(bounds.start);
-            entry.bottom = entry.bottom.max(bounds.end);
-            entry.current |= current_row == Some(row_index);
-        }
-        // A regional paragraph can contain several physical source lines and
-        // only a slice of their wraps. Recover each contributing line's full
-        // projected extent through indexes, then extrapolate offscreen row
-        // placement from the installed checkpoint geometry. Never shape or
-        // walk the unseen paragraph to obtain a gutter band.
-        for (index, line) in hard_lines {
-            if line.has_first && line.has_last {
-                continue;
-            }
-            let first_row = &snapshot.rows[line.first_row];
-            let last_row = &snapshot.rows[line.last_row];
-            let prefix = layout
-                .hard_line_prefix_height(index)
-                .map_err(LayoutError::HeightIndex)?;
-            let height = layout
-                .hard_line_range_height(index..index + 1)
-                .map_err(LayoutError::HeightIndex)?;
-            let (before, after, after_exact) = snapshot
-                .hard_line_text_band_insets(index)
-                .unwrap_or((0., 0., false));
-            let text_top = if line.has_first {
-                first_row.y
-            } else {
-                prefix.height() as f32 + before
-            };
-            let known_bottom = last_row.y + last_row.height();
-            let text_bottom = if line.has_last {
-                known_bottom
-            } else if height.is_exact() && after_exact {
-                (prefix.height() + height.height()) as f32 - after
-            } else {
-                // Height indexes begin with a generic per-hard-line estimate.
-                // A checkpoint already knows the advance through its consumed
-                // prefix, so project that density over the whole hard line.
-                let consumed = last_row
-                    .text_range
-                    .end
-                    .saturating_sub(line.range.start)
-                    .max(1);
-                text_top + (known_bottom - text_top) * line.range.len() as f32 / consumed as f32
-            }
-            .max(known_bottom);
-            for physical in line.source_lines {
-                let Some(extent) = self.document.physical_line_projected_extent(physical) else {
-                    continue;
-                };
-                let extent = presentation_range_for_base_extent(extent, overlay.as_ref());
-                let start = extent.start.max(line.range.start).min(line.range.end);
-                let end = extent.end.max(start).min(line.range.end);
-                let Some(band) = bands.get_mut(&physical) else {
-                    continue;
-                };
-                let rows = &snapshot.rows[line.first_row..=line.last_row];
-                let covered = |offset| {
-                    let at = rows.partition_point(|row| row.text_range.end < offset);
-                    rows.get(at).is_some_and(|row| {
-                        row.text_range.start <= offset && offset <= row.text_range.end
-                    })
-                };
-                let has_start = covered(start);
-                let has_end = covered(end);
-                let at = |offset: usize| {
-                    text_top
-                        + (text_bottom - text_top) * offset.saturating_sub(line.range.start) as f32
-                            / line.range.len().max(1) as f32
-                };
-                if !has_start {
-                    band.top = band.top.min(at(start));
-                }
-                if !has_end {
-                    band.bottom = band.bottom.max(at(end));
-                }
-                band.estimated |= !has_start || !has_end;
-            }
-        }
-        let visible = LayoutRect {
-            x: 0.0,
-            y: layout.viewport_top(),
-            width: layout.width(),
-            height: layout.height(),
-        };
-        Ok(bands
-            .into_values()
-            .filter(|band| band.top < visible.y + visible.height && band.bottom > visible.y)
-            .collect())
-    }
-}
-
-struct PartialHardLineNumbers {
-    range: std::ops::Range<usize>,
-    has_first: bool,
-    has_last: bool,
-    first_row: usize,
-    last_row: usize,
-    source_lines: std::collections::BTreeSet<usize>,
-}
-
-fn presentation_range_for_base_extent(
-    range: std::ops::Range<usize>,
-    overlay: Option<&CompositionOverlay>,
-) -> std::ops::Range<usize> {
-    let Some(overlay) = overlay else {
-        return range;
-    };
-    let marked = overlay.marked_range();
-    let start = overlay
-        .overlay_offset_for_base_boundary(range.start, Association::BeforeInsertion)
-        .unwrap_or(marked.start);
-    let end = overlay
-        .overlay_offset_for_base_boundary(range.end, Association::AfterInsertion)
-        .unwrap_or(marked.end);
-    start.min(end)..start.max(end)
-}
-
-/// Preview payloads are disposable. Their glyphs stay owned by the physical
-/// source line at the replacement start, while unchanged suffixes retain exact
-/// source provenance. At most three local ranges are returned for one cluster.
-fn base_ranges_for_presentation(
-    range: std::ops::Range<usize>,
-    overlay: Option<&CompositionOverlay>,
-) -> Vec<std::ops::Range<usize>> {
-    let Some(overlay) = overlay else {
-        return vec![range];
-    };
-    let marked = overlay.marked_range();
-    let replaced = overlay.replacement_range();
-    if range.is_empty() {
-        let at = if range.start < marked.start {
-            range.start
-        } else if range.start > marked.end {
-            replaced.end + range.start - marked.end
-        } else {
-            replaced.start
-        };
-        return vec![at..at];
-    }
-    let mut result = Vec::with_capacity(3);
-    if range.start < marked.start {
-        result.push(range.start..range.end.min(marked.start));
-    }
-    if range.start < marked.end && marked.start < range.end {
-        result.push(replaced.start..replaced.start);
-    }
-    if range.end > marked.end {
-        result.push(
-            replaced.end + range.start.max(marked.end) - marked.end
-                ..replaced.end + range.end - marked.end,
-        );
-    }
-    result
-}
-fn physical_indexes_for_presentation_range(
-    document: &Document,
-    range: std::ops::Range<usize>,
-    overlay: Option<&CompositionOverlay>,
-) -> Result<Vec<usize>, DocumentError> {
-    let mut indexes = std::collections::BTreeSet::new();
-    for range in base_ranges_for_presentation(range, overlay) {
-        indexes.extend(document.physical_line_indexes_in_text(range)?);
-    }
-    Ok(indexes.into_iter().collect())
 }

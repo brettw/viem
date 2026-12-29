@@ -287,7 +287,14 @@ impl<'a> Loader<'a> {
                     .rules
                     .iter()
                     .map(|rule| {
-                        rule.group.capacity()
+                        let skip_bytes = match &rule.kind {
+                            RuleKind::Region { skip: Some(_), .. } => {
+                                std::mem::size_of::<PatternTemplate>() + 16
+                            }
+                            _ => 0,
+                        };
+                        skip_bytes
+                            + rule.group.capacity()
                             + 16
                             + strings(&rule.options.contains)
                             + strings(&rule.options.containedin)
@@ -685,7 +692,7 @@ impl<'a> Loader<'a> {
                 RuleKind::Region {
                     starts,
                     ends,
-                    skip,
+                    skip: skip.map(Box::new),
                     ignore_case: self.case_ignore,
                     keyword: self.keyword.clone(),
                 }
@@ -713,7 +720,7 @@ impl<'a> Loader<'a> {
             } => starts
                 .iter()
                 .chain(ends.iter())
-                .chain(skip.iter())
+                .chain(skip.as_deref())
                 .map(|p| p.source.len() + p.compiled.as_ref().map_or(0, VimPattern::memory_usage))
                 .sum::<usize>(),
         };
@@ -771,7 +778,7 @@ impl<'a> Loader<'a> {
                 starts, ends, skip, ..
             } = &rule.kind
             {
-                for pattern in starts.iter().chain(ends).chain(skip.iter()) {
+                for pattern in starts.iter().chain(ends).chain(skip.as_deref()) {
                     if let Some(name) = &pattern.matchgroup {
                         known.insert(name.to_string());
                     }
@@ -883,7 +890,7 @@ impl<'a> Loader<'a> {
                     for template in starts
                         .iter_mut()
                         .chain(ends.iter_mut())
-                        .chain(skip.iter_mut())
+                        .chain(skip.as_deref_mut())
                     {
                         if let Some(pattern) = &mut template.compiled {
                             *pattern = pattern.rebind_keyword(&self.keyword, limits)?;

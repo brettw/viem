@@ -895,20 +895,14 @@ fn inline_scopes(
             };
             let mut opening_end = source.start;
             let mut closing_start = source.end;
-            loop {
-                let Some(inner) = scopes.iter().find(|scope| {
-                    scope.opening.end == opening_end && scope.formatted.start == formatted.start
-                }) else {
-                    break;
-                };
+            while let Some(inner) = scopes.iter().find(|scope| {
+                scope.opening.end == opening_end && scope.formatted.start == formatted.start
+            }) {
                 opening_end = inner.opening.start;
             }
-            loop {
-                let Some(inner) = scopes.iter().find(|scope| {
-                    scope.closing.start == closing_start && scope.formatted.end == formatted.end
-                }) else {
-                    break;
-                };
+            while let Some(inner) = scopes.iter().find(|scope| {
+                scope.closing.start == closing_start && scope.formatted.end == formatted.end
+            }) {
                 closing_start = inner.closing.end;
             }
             let mut matched = None;

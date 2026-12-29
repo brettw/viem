@@ -84,7 +84,7 @@ fn whitespace_in_large_list_preserves_unaffected_layout_and_block_identity() {
     engine.relayout(&document, &mut view).unwrap();
     assert_eq!(document.projection().blocks()[9000].id, later_id);
     assert!(engine.provider().request_calls() - requests <= 2);
-    assert_eq!(document.owned_text()[at..at + 2].as_bytes(), b"\t ");
+    assert_eq!(&document.owned_text()[at..at + 2], "\t ");
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
 }

@@ -603,8 +603,8 @@ fn null_misaligned_and_overlapping_requests_fail_before_mutation() {
     let request = ViemInsertTable {
         expected_selection: original.selection,
         columns: 3,
-        include_header: 1, body_rows: 4,
-        ..Default::default()
+        include_header: 1,
+        body_rows: 4,
     };
     unsafe {
         (p as *mut ViemInsertTable).write(request);
@@ -772,7 +772,6 @@ fn selection_reaching_into_a_table_exports_its_complete_cells() {
             text_offset,
             affinity: VIEM_BOUNDARY_AFFINITY_DOWNSTREAM,
             flags,
-            ..Default::default()
         };
         assert_eq!(unsafe { viem_core_view_place_cursor(f.handle, f.view, &place, &mut outcome) }, ViemStatus::Ok);
     }

@@ -325,8 +325,7 @@ impl CommandInterpreter {
                         };
                         session.replace_journal.truncate(start);
                         session.replace_journal.push(combined);
-                    } else
-                    if !entries.is_empty()
+                    } else if !entries.is_empty()
                         && entries.iter().all(|entry| entry.source_record.is_none())
                         && entries
                             .iter()

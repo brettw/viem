@@ -267,8 +267,8 @@ impl Document {
             let mut at = 0;
             while at < decoded.text.len() && tokens.len() < MAX_TOKENS {
                 let tail = &decoded.text[at..];
-                let token = if tail.starts_with('\\') {
-                    tail[1..]
+                let token = if let Some(escaped) = tail.strip_prefix('\\') {
+                    escaped
                         .chars()
                         .next()
                         .filter(char::is_ascii_punctuation)

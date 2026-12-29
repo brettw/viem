@@ -311,7 +311,7 @@ impl Document {
             map,
             None,
             next_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 
@@ -376,7 +376,7 @@ impl Document {
             text_position_map,
             None,
             self.next_projected_block_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 }

@@ -216,7 +216,7 @@ fn markdown_projection(
             super::markdown_syntax::ParseContext::Interior
         },
     )
-    .to_source(input);
+    .into_source_offsets(input);
     markdown_with_syntax(input, document_start, &syntax)
 }
 

@@ -604,7 +604,7 @@ impl TableParser {
     }
 }
 impl TableSyntax {
-    pub(super) fn to_source(mut self, input: &NormalizedText) -> Self {
+    pub(super) fn into_source_offsets(mut self, input: &NormalizedText) -> Self {
         let at = |offset: usize| input.source_at(offset);
         self.range = at(self.range.start)..at(self.range.end);
         for row in &mut self.rows {

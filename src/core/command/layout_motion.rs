@@ -1227,6 +1227,39 @@ fn positive_count(count: usize) -> isize {
     isize::try_from(count.max(1)).unwrap_or(isize::MAX)
 }
 
+pub(crate) fn command_row_span(
+    snapshot: &LayoutSnapshot,
+    current: VisualPosition,
+    delta: isize,
+) -> Result<Range<usize>, LayoutMotionError> {
+    let (index, _) = locate(snapshot, current)?;
+    let target = if snapshot.rows[index].table_cell.is_some() {
+        let moved = move_visual_rows(snapshot, current, delta, None)?;
+        locate(snapshot, moved.position)?.0
+    } else {
+        shift_row_index(snapshot, index, delta)?
+    };
+    let range = index.min(target)..index.max(target) + 1;
+    if let Some(cell) = &snapshot.rows[index].table_cell {
+        // The endpoints define the logical edit. A vertically centered
+        // neighbor can be painted between two lines of this same cell.
+        // Exclude only real boundary crossings, including nested grids.
+        let same_cell = |row: &VisualRow| {
+            row.table_cell.as_ref().is_some_and(|other| {
+                other.table_id == cell.table_id && other.cell_id == cell.cell_id
+            })
+        };
+        if !same_cell(&snapshot.rows[target])
+            || snapshot.rows[range.clone()]
+                .iter()
+                .any(|row| !same_cell(row) && cell.text_range.contains(&row.text_range.start))
+        {
+            return Err(LayoutMotionError::TableCellBoundary);
+        }
+    }
+    Ok(range)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1678,37 +1711,4 @@ mod tests {
             };
         assert_eq!(outside_viewport.edge(), LayoutDemandEdge::After);
     }
-}
-
-pub(crate) fn command_row_span(
-    snapshot: &LayoutSnapshot,
-    current: VisualPosition,
-    delta: isize,
-) -> Result<Range<usize>, LayoutMotionError> {
-    let (index, _) = locate(snapshot, current)?;
-    let target = if snapshot.rows[index].table_cell.is_some() {
-        let moved = move_visual_rows(snapshot, current, delta, None)?;
-        locate(snapshot, moved.position)?.0
-    } else {
-        shift_row_index(snapshot, index, delta)?
-    };
-    let range = index.min(target)..index.max(target) + 1;
-    if let Some(cell) = &snapshot.rows[index].table_cell {
-        // The endpoints define the logical edit. A vertically centered
-        // neighbor can be painted between two lines of this same cell.
-        // Exclude only real boundary crossings, including nested grids.
-        let same_cell = |row: &VisualRow| {
-            row.table_cell.as_ref().is_some_and(|other| {
-                other.table_id == cell.table_id && other.cell_id == cell.cell_id
-            })
-        };
-        if !same_cell(&snapshot.rows[target])
-            || snapshot.rows[range.clone()]
-                .iter()
-                .any(|row| !same_cell(row) && cell.text_range.contains(&row.text_range.start))
-        {
-            return Err(LayoutMotionError::TableCellBoundary);
-        }
-    }
-    Ok(range)
 }

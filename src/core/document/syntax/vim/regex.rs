@@ -55,6 +55,16 @@ pub struct VimRegexMatch {
     pub end: usize,
     pub captures: Vec<Option<std::ops::Range<usize>>>,
 }
+
+fn capture_ranges(slots: &[usize]) -> Vec<Option<std::ops::Range<usize>>> {
+    let (pairs, remainder) = slots.as_chunks::<2>();
+    debug_assert!(remainder.is_empty());
+    pairs
+        .iter()
+        .map(|&[start, end]| (start != UNSET && end != UNSET).then_some(start..end))
+        .collect()
+}
+
 #[derive(Clone, Debug)]
 struct Thread {
     state: StateID,
@@ -477,10 +487,7 @@ impl VimPattern {
                         c.stack.push(thread);
                     }
                     State::Match { .. } => {
-                        let captures = thread.slots[..nfa.group_info().slot_len()]
-                            .chunks_exact(2)
-                            .map(|p| (p[0] != UNSET && p[1] != UNSET).then_some(p[0]..p[1]))
-                            .collect();
+                        let captures = capture_ranges(&thread.slots[..nfa.group_info().slot_len()]);
                         let marker = |groups: &[usize], fallback| {
                             groups
                                 .iter()

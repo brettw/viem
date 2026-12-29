@@ -190,7 +190,7 @@ fn async_save_completion_stays_clean_after_pruned_configuration_only_edits() {
         let mut style = document.projection().style_sheet().block_style(&"Paragraph".into()).unwrap().clone();
         style.character.size = Some((size).into());
         document.apply_style_request(StyleModelRequest::new(document.id(), document.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::UpdateBlock(style),
             )),
         )).unwrap();

@@ -116,7 +116,7 @@ pub(crate) fn define_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &
         rt.state.define_user_command(command);
         Ok(())
     })();
-    outcome(Next::NextLine, result)
+    outcome(Next::Line, result)
 }
 
 fn list_commands(rt: &mut Runtime, host: &mut dyn ScriptHost, prefix: &str) {

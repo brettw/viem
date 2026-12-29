@@ -1337,8 +1337,10 @@ mod geometry_tests {
             Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap();
         let mut view = ViewLayout::new(600.0, 160.0);
         view.set_wrap(false);
-        let mut options = WhitespacePresentationOptions::default();
-        options.align_indents_to_previous_line = true;
+        let options = WhitespacePresentationOptions {
+            align_indents_to_previous_line: true,
+            ..Default::default()
+        };
         view.set_whitespace_presentation(options, Format::Code, 4)
             .unwrap();
         (document, view)

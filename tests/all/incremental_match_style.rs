@@ -26,7 +26,7 @@ fn configure(document: &mut Document, properties: CharacterProperties) {
         .apply_style_request(StyleModelRequest::new(
             document.id(),
             document.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::UpdateCharacter(style),
             )),
         ))
@@ -66,20 +66,22 @@ fn built_in_is_internal_in_every_format_and_only_declares_a_background() {
 #[test]
 fn default_overlay_preserves_the_complete_underlying_character_style() {
     let sheet = StyleSheet::default();
-    let mut underlying = ResolvedCharacterStyle::default();
-    underlying.font_families = vec!["Georgia".into()];
-    underlying.size = 27.0;
-    underlying.weight = 700;
-    underlying.bold = true;
-    underlying.slant = FontSlant::Italic;
-    underlying.foreground = Color {
-        red: 0.2,
-        green: 0.4,
-        blue: 0.8,
-        alpha: 1.0,
+    let underlying = ResolvedCharacterStyle {
+        font_families: vec!["Georgia".into()],
+        size: 27.0,
+        weight: 700,
+        bold: true,
+        slant: FontSlant::Italic,
+        foreground: Color {
+            red: 0.2,
+            green: 0.4,
+            blue: 0.8,
+            alpha: 1.0,
+        },
+        underline: true,
+        language: Some("fr".into()),
+        ..Default::default()
     };
-    underlying.underline = true;
-    underlying.language = Some("fr".into());
     let actual = sheet.overlay_incremental_match(&underlying).unwrap();
     let mut expected = underlying;
     expected.background = sheet.incremental_match_properties().unwrap().background;
@@ -218,7 +220,7 @@ fn internal_identity_cannot_be_renamed_removed_or_reparented() {
             .apply_style_request(StyleModelRequest::new(
                 document.id(),
                 document.revision(),
-                StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(edit)),
+                StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(edit)),
             ))
             .is_err());
     }

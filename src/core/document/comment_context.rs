@@ -1113,57 +1113,44 @@ fn lex_line(provider: Family, text: &str, line: usize, state: &mut State) -> Com
             block_open = Some(at..at + open.len());
             continue;
         }
-        let hash = matches!(
-            provider,
-            Family::Python
+        let vim_marker = if state.vim9 { b'#' } else { b'"' };
+        let comment_width = match (provider, bytes[at]) {
+            (_, b'/') if c_style && provider != Family::Css && rest.starts_with("//") => Some(2),
+            (
+                Family::Python
                 | Family::Hash
                 | Family::Toml
                 | Family::Graphql
                 | Family::Hcl
-                | Family::Shell
-                | Family::Yaml
-                | Family::PowerShell
-        );
-        let is_line = if c_style && provider != Family::Css && rest.starts_with("//") {
-            Some(2)
-        } else if hash
-            && rest.starts_with('#')
-            && (provider != Family::Shell || boundary(text, at))
-            && (provider != Family::Yaml || at == 0 || bytes[at - 1].is_ascii_whitespace())
-        {
-            Some(1)
-        } else if provider == Family::Sql && rest.starts_with("--") {
-            Some(2)
-        } else if provider == Family::Haskell
-            && rest.starts_with("--")
-            && rest[2..]
-                .chars()
-                .next()
-                .is_none_or(|c| !"!#$%&*+./<=>?@\\^|-~:".contains(c))
-        {
-            Some(2)
-        } else if provider == Family::Ini && matches!(bytes[at], b';' | b'#') && at == indent(text)
-        {
-            Some(1)
-        } else if provider == Family::Tex && bytes[at] == b'%' {
-            Some(1)
-        } else if provider == Family::Vim
-            && at == indent(text)
-            && ((!state.vim9 && bytes[at] == b'"') || (state.vim9 && bytes[at] == b'#'))
-        {
-            Some(1)
-        } else {
-            None
+                | Family::PowerShell,
+                b'#',
+            ) => Some(1),
+            (Family::Shell, b'#') if boundary(text, at) => Some(1),
+            (Family::Yaml, b'#') if at == 0 || bytes[at - 1].is_ascii_whitespace() => Some(1),
+            (Family::Sql, b'-') if rest.starts_with("--") => Some(2),
+            (Family::Haskell, b'-')
+                if rest.starts_with("--")
+                    && rest[2..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !"!#$%&*+./<=>?@\\^|-~:".contains(c)) =>
+            {
+                Some(2)
+            }
+            (Family::Ini, b';' | b'#') if at == indent(text) => Some(1),
+            (Family::Tex, b'%') => Some(1),
+            (Family::Vim, marker) if marker == vim_marker => {
+                if at != indent(text) {
+                    return unknown(state, text.len());
+                }
+                Some(1)
+            }
+            _ => None,
         };
-        if let Some(width) = is_line {
+        if let Some(width) = comment_width {
             line_comment(&mut result, at, width);
             state.continued_line_comment = provider == Family::C && text.ends_with('\\');
             break;
-        }
-        if provider == Family::Vim
-            && ((!state.vim9 && bytes[at] == b'"') || (state.vim9 && bytes[at] == b'#'))
-        {
-            return unknown(state, text.len());
         }
         if provider == Family::Yaml
             && matches!(bytes[at], b'|' | b'>')
@@ -1269,8 +1256,8 @@ fn lex_line(provider: Family, text: &str, line: usize, state: &mut State) -> Com
                 // Lifetimes and identifier primes are code. A char literal has
                 // exactly one scalar (or an escape) followed by a closing quote.
                 let tail = &rest[1..];
-                let end = if tail.starts_with('\\') {
-                    tail[1..].find('\'').map(|n| n + 1)
+                let end = if let Some(escape) = tail.strip_prefix('\\') {
+                    escape.find('\'').map(|n| n + 1)
                 } else {
                     tail.chars().next().map(|c| c.len_utf8())
                 };

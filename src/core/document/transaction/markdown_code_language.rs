@@ -164,7 +164,8 @@ impl Document {
             .map(|candidate| candidate.range.clone())
             .ok_or(DocumentError::UnsupportedFormatting)?;
         let quotes = markdown_quotes::classify(&input);
-        let lists = markdown_blocks::classify_with_syntax(&input, &syntax.to_source(&input));
+        let lists =
+            markdown_blocks::classify_with_syntax(&input, &syntax.into_source_offsets(&input));
         let mut excluded = Vec::new();
         for (index, row) in super::super::paragraph_flow::source_lines(&input)
             .into_iter()

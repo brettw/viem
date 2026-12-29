@@ -504,11 +504,12 @@ impl Document {
                 let local = self.follow_layout_change(&prepared);
                 if let transaction::PreparedPublication::State(mut candidate) = prepared.publication {
                     if reaches_source(&candidate.source, &target.source, &extents) {
-                        candidate.source = target.source.clone();
-                        candidate.file_format_origin = target.file_format_origin;
-                        candidate.line_ending_evidence = target.line_ending_evidence;
+                        let state = Arc::make_mut(&mut candidate);
+                        state.source = target.source.clone();
+                        state.file_format_origin = target.file_format_origin;
+                        state.line_ending_evidence = target.line_ending_evidence;
                         return Ok(ResolvedHistoryNode {
-                            state: Arc::new(candidate),
+                            state: candidate,
                             map: prepared.text_position_map,
                             next_projected_block_id: prepared.next_projected_block_id_after,
                             followed: true,
@@ -554,11 +555,12 @@ impl Document {
         let local = self.follow_layout_change(&prepared);
         let transaction::PreparedPublication::State(mut candidate) = prepared.publication else { return None };
         if !reaches_source(&candidate.source, &target.source, &extents) { return None; }
-        candidate.source = target.source.clone();
-        candidate.file_format_origin = target.file_format_origin;
-        candidate.line_ending_evidence = target.line_ending_evidence;
+        let state = Arc::make_mut(&mut candidate);
+        state.source = target.source.clone();
+        state.file_format_origin = target.file_format_origin;
+        state.line_ending_evidence = target.line_ending_evidence;
         Some(ResolvedHistoryNode {
-            state: Arc::new(candidate),
+            state: candidate,
             map: prepared.text_position_map,
             next_projected_block_id: prepared.next_projected_block_id_after,
             followed: true,
@@ -645,8 +647,7 @@ impl Document {
 
     /// Replace the history with a transient one holding only `state`, for
     /// scratch planning documents.
-    pub(super) fn install_transient_state(&mut self, state: DocumentState) {
-        let state = Arc::new(state);
+    pub(super) fn install_transient_state(&mut self, state: Arc<DocumentState>) {
         self.history = super::history::History::transient(HistoryState::recording(&state));
         let code_base = self.lineages.get(state.kind).and_then(|lineage| lineage.code_base.clone());
         let mut lineage = LiveLineage::new(state);

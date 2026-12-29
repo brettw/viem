@@ -293,7 +293,7 @@ impl Document {
                 self.projection().source_content_start(),
             ),
         )
-        .to_source(&input);
+        .into_source_offsets(&input);
         let source = self
             .projection()
             .source_range(block.range.clone())

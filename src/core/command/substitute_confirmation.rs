@@ -33,7 +33,7 @@ struct SubstituteQuestion {
 enum ConfirmationScope {
     /// A lone invocation records the view state from before its first question,
     /// so undo returns there rather than to the last match asked about.
-    Single(HistoryRestorationSnapshot),
+    Single(std::sync::Arc<HistoryRestorationSnapshot>),
     /// The rest of a confirmed :global, which publishes this invocation before
     /// preparing the next target. Its open undo group records restoration.
     Global(std::sync::Arc<GlobalConfirmation>),
@@ -137,7 +137,9 @@ impl CommandInterpreter {
                 }
             }
         };
-        self.ask_substitute_confirmation(document, preview, ConfirmationScope::Single(invocation))
+        self.ask_substitute_confirmation(
+            document, preview, ConfirmationScope::Single(std::sync::Arc::new(invocation)),
+        )
     }
 
     pub(super) fn substitute_confirmation_unavailable(&self) -> Option<CommandOutput> {

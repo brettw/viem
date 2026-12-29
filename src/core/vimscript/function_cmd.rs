@@ -32,21 +32,21 @@ pub(crate) fn function_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src:
         if executing {
             list_functions(rt, host, None);
         }
-        return outcome(Next::NextLine, Ok(()));
+        return outcome(Next::Line, Ok(()));
     }
     if src[at] == b'/' {
         if executing {
             let pattern = src[at + 1..].strip_suffix(b"/").unwrap_or(&src[at + 1..]).to_vec();
             list_functions(rt, host, Some(&pattern));
         }
-        return outcome(Next::NextLine, Ok(()));
+        return outcome(Next::Line, Ok(()));
     }
     // Parse the name (scopes, <SID>, curly braces, dict members).
     let mut eval = Eval::new(rt, host, src, at, executing);
     let name = match eval.parse_name() {
         Ok(Some(name)) => name,
-        Ok(None) => return outcome(Next::NextLine, Err(Fail::Error(VimError::new(129, "Function name required")))),
-        Err(fail) => return outcome(Next::NextLine, if executing { Err(fail) } else { Ok(()) }),
+        Ok(None) => return outcome(Next::Line, Err(Fail::Error(VimError::new(129, "Function name required")))),
+        Err(fail) => return outcome(Next::Line, if executing { Err(fail) } else { Ok(()) }),
     };
     let mut members: Vec<VStr> = Vec::new();
     loop {
@@ -67,10 +67,10 @@ pub(crate) fn function_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src:
             match key {
                 Ok(key) if executing => match key.to_vstr() {
                     Ok(key) => members.push(key),
-                    Err(error) => return outcome(Next::NextLine, Err(Fail::Error(error))),
+                    Err(error) => return outcome(Next::Line, Err(Fail::Error(error))),
                 },
                 Ok(_) => members.push(VStr::empty()),
-                Err(fail) => return outcome(Next::NextLine, if executing { Err(fail) } else { Ok(()) }),
+                Err(fail) => return outcome(Next::Line, if executing { Err(fail) } else { Ok(()) }),
             }
         } else {
             break;
@@ -87,16 +87,16 @@ pub(crate) fn function_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src:
                     let text = describe_function(&function, true);
                     rt.emit(host, Message::Output(text));
                 }
-                None => return outcome(Next::NextLine, Err(Fail::Error(VimError::new(123, format!("Undefined function: {}", String::from_utf8_lossy(&name)))))),
+                None => return outcome(Next::Line, Err(Fail::Error(VimError::new(123, format!("Undefined function: {}", String::from_utf8_lossy(&name)))))),
             }
         }
-        return outcome(Next::NextLine, Ok(()));
+        return outcome(Next::Line, Ok(()));
     }
     // Parameters.
     let mut params = Vec::new();
     let mut varargs = false;
     let mut position = paren + 1;
-    let parse_error = |message: String| outcome(Next::NextLine, Err(Fail::Error(VimError::new(125, message))));
+    let parse_error = |message: String| outcome(Next::Line, Err(Fail::Error(VimError::new(125, message))));
     loop {
         position = skip_white(src, position);
         match src.get(position) {
@@ -124,7 +124,7 @@ pub(crate) fn function_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src:
             return parse_error(format!("Illegal argument: {}", String::from_utf8_lossy(&src[start..])));
         }
         if params.iter().any(|p: &Param| p.name.as_bytes() == param) {
-            return outcome(Next::NextLine, Err(Fail::Error(VimError::new(853, format!("Duplicate argument name: {}", String::from_utf8_lossy(param))))));
+            return outcome(Next::Line, Err(Fail::Error(VimError::new(853, format!("Duplicate argument name: {}", String::from_utf8_lossy(param))))));
         }
         position = skip_white(src, position);
         let mut default = None;
@@ -138,7 +138,7 @@ pub(crate) fn function_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src:
             default = Some(VStr::from(trim_end(&src[position..end])));
             position = end;
         } else if params.iter().any(|p: &Param| p.default.is_some()) {
-            return outcome(Next::NextLine, Err(Fail::Error(VimError::new(989, format!("Non-default argument follows default argument: {}", String::from_utf8_lossy(param))))));
+            return outcome(Next::Line, Err(Fail::Error(VimError::new(989, format!("Non-default argument follows default argument: {}", String::from_utf8_lossy(param))))));
         }
         params.push(Param { name: VStr::from(param), default });
         position = skip_white(src, position);
@@ -161,13 +161,13 @@ pub(crate) fn function_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src:
             b"dict" => flags.dict = true,
             b"closure" => flags.closure = true,
             other => {
-                return outcome(Next::NextLine, Err(Fail::Error(VimError::new(488, format!("Trailing characters: {}", String::from_utf8_lossy(other))))));
+                return outcome(Next::Line, Err(Fail::Error(VimError::new(488, format!("Trailing characters: {}", String::from_utf8_lossy(other))))));
             }
         }
     }
     let position = skip_white(src, position);
     if position < src.len() && src[position] != b'"' {
-        return outcome(Next::NextLine, Err(Fail::Error(VimError::trailing(&src[position..]))));
+        return outcome(Next::Line, Err(Fail::Error(VimError::trailing(&src[position..]))));
     }
     // The body follows on the next lines of this frame.
     let current_line = rt.current_frame().map_or(0, |frame| frame.line);

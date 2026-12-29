@@ -15,7 +15,7 @@ fn base_paragraph_rejects_next_style_edits_without_publishing_changes() {
             root.next_paragraph_style = Some(next.into());
             let edit = StyleDefinitionEdit::UpdateBlock(root);
             let intent = {
-                StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(edit))
+                StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(edit))
             };
             assert!(document.apply_style_request(StyleModelRequest::new(
                 document.id(), revision, intent,

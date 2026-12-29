@@ -103,7 +103,7 @@ fn named_code_edits_invalidate_only_code_and_keep_raw_source() {
     let request = StyleModelRequest::new(
         document.id(),
         document.revision(),
-        StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+        StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
             StyleDefinitionEdit::UpdateCharacter(code),
         )),
     );

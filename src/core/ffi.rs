@@ -3701,7 +3701,7 @@ fn export_ex_frontend_request(
                 output.kind = VIEM_EX_FRONTEND_WRITE;
                 output.flags |= u32::from(*force) * VIEM_EX_FRONTEND_FORCE;
                 set_ex_path(&mut output, strings, path.as_deref())?;
-                set_ex_range(&mut output, range.as_ref())?;
+                set_ex_range(&mut output, range.as_deref())?;
             }
             ExFileRequest::SaveAs { path, force } => {
                 output.kind = VIEM_EX_FRONTEND_SAVE_AS;
@@ -3724,7 +3724,7 @@ fn export_ex_frontend_request(
                 output.kind = VIEM_EX_FRONTEND_WRITE_QUIT;
                 output.flags |= u32::from(*force) * VIEM_EX_FRONTEND_FORCE;
                 set_ex_path(&mut output, strings, path.as_deref())?;
-                set_ex_range(&mut output, range.as_ref())?;
+                set_ex_range(&mut output, range.as_deref())?;
             }
             ExFileRequest::Xit { path, force } => {
                 output.kind = VIEM_EX_FRONTEND_XIT;
@@ -4086,7 +4086,7 @@ fn owned_effect_batch(handle: ViemEffectBatchHandle) -> Result<Arc<OwnedEffectBa
 }
 
 enum CoreRegistryEntry {
-    Ready(Core<CTextMeasurementProvider>),
+    Ready(Box<Core<CTextMeasurementProvider>>),
     Busy,
 }
 
@@ -4124,7 +4124,7 @@ fn core_registry() -> &'static Mutex<CoreRegistry> {
 /// during unwinding inside the outer ABI panic boundary.
 struct CoreLease {
     handle: ViemCoreHandle,
-    core: Option<Core<CTextMeasurementProvider>>,
+    core: Option<Box<Core<CTextMeasurementProvider>>>,
     /// The register bank the core held when the lease began.
     registers: crate::command::Registers,
     code_sheet_revision: crate::document::StyleSheetRevision,
@@ -4198,6 +4198,7 @@ fn publish_registers(
 }
 
 fn register_core(core: Core<CTextMeasurementProvider>) -> Result<ViemCoreHandle, ViemStatus> {
+    let core = Box::new(core);
     let registers = core.registers().clone();
     let mut registry = core_registry()
         .lock()
@@ -11077,7 +11078,7 @@ mod tests {
             ExFrontendRequest::File(ExFileRequest::Write {
                 path: Some("写す.txt".into()),
                 force: true,
-                range: Some(file_range),
+                range: Some(Box::new(file_range)),
             }),
             ExFrontendRequest::File(ExFileRequest::SaveAs {
                 path: "別名.md".into(),
@@ -11088,7 +11089,7 @@ mod tests {
             ExFrontendRequest::File(ExFileRequest::WriteQuit {
                 path: None,
                 force: true,
-                range: Some(fixture_range(0, 1)),
+                range: Some(Box::new(fixture_range(0, 1))),
             }),
             ExFrontendRequest::File(ExFileRequest::Xit {
                 path: Some("終了.txt".into()),
@@ -11121,16 +11122,16 @@ mod tests {
                 },
             ])),
             ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-                range: fixture_range(5, 7),
+                range: Box::new(fixture_range(5, 7)),
                 number: true,
                 list: true,
             }),
-            ExFrontendRequest::Normal(ExNormalRequest {
+            ExFrontendRequest::Normal(Box::new(ExNormalRequest {
                 range: fixture_range(8, 9),
                 commands: "gUiwé".into(),
                 literal: true,
                 at_cursor: false,
-            }),
+            })),
         ];
         let portable =
             RegisterValue::try_new("α\nβ", RegisterKind::Linewise, vec!["α".len()]).unwrap();
@@ -11756,7 +11757,6 @@ mod tests {
             identity: info.identity,
             utf8_start: 49_996,
             utf8_end: 50_008,
-            ..ViemFormattedUtf8Range::default()
         };
         let mut output = [0_u8; 12];
         let mut required = 0;
@@ -12219,7 +12219,7 @@ mod tests {
             let request = StyleModelRequest::new(
                 document.id(),
                 document.revision(),
-                StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(edit)),
+                StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(edit)),
             );
             document.apply_style_request(request).unwrap();
         }
@@ -13881,7 +13881,7 @@ mod tests {
         heading.character.strikethrough = Some(true);
         apply_configuration(
             &mut document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(heading)),
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(heading)),
         );
 
         let mut provider_storage = PaintTestProviderStorage::default();

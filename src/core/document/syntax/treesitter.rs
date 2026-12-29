@@ -402,8 +402,8 @@ enum Predicate {
 }
 #[derive(Debug)]
 enum Matcher {
-    Regular(dense::DFA<Vec<u32>>),
-    Vim(super::vim::VimPattern),
+    Regular(Box<dense::DFA<Vec<u32>>>),
+    Vim(Box<super::vim::VimPattern>),
     Lua(lua_pattern::LuaPattern),
 }
 #[derive(Clone, Debug)]
@@ -692,7 +692,7 @@ fn compile_query(
                 "match?" | "not-match?" | "any-match?" | "any-not-match?" if args.len() == 2 => {
                     let source = string(args.get(1))?;
                     let matcher = match profile {
-                        QueryProfile::Upstream => Matcher::Regular(
+                        QueryProfile::Upstream => Matcher::Regular(Box::new(
                             dense::Builder::new()
                                 .configure(
                                     dense::Config::new()
@@ -711,14 +711,14 @@ fn compile_query(
                                         "bounded upstream regex: {e}"
                                     ))
                                 })?,
-                        ),
-                        QueryProfile::NeovimV1 => Matcher::Vim(
+                        )),
+                        QueryProfile::NeovimV1 => Matcher::Vim(Box::new(
                             super::vim::VimPattern::compile_neovim_query(
                                 &source,
                                 super::vim::VimRegexLimits::default(),
                             )
                             .map_err(TreeSitterError::UnsupportedQuery)?,
-                        ),
+                        )),
                     };
                     pattern.predicates.push(Predicate::Match {
                         capture: capture(args.first())?,
@@ -1725,8 +1725,8 @@ fn predicates_match(
                 for text in capture_text(found, *capture, input, control)? {
                     control.charge_predicate(text.len().max(1))?;
                     let matched = match matcher {
-                        Matcher::Regular(regex) => regular_match(regex, &text, control)?,
-                        Matcher::Lua(lua_pattern::LuaPattern::Regular(regex)) => {
+                        Matcher::Regular(regex)
+                        | Matcher::Lua(lua_pattern::LuaPattern::Regular(regex)) => {
                             regular_match(regex, &text, control)?
                         }
                         Matcher::Lua(lua_pattern::LuaPattern::Backtracking(pattern)) => pattern

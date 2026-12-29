@@ -8,6 +8,15 @@ pub(super) struct TypingStyle {
     pub inherited: Option<crate::document::ReplacementTypingContext>,
     pub link_disabled: bool,
 }
+
+/// Repeat replays explicit choices over the new insertion's inherited context.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RepeatedTypingStyle {
+    pub named: Option<StyleId>,
+    pub values: Vec<(StyleProperty, StylePropertyValue)>,
+    pub link_disabled: bool,
+}
+
 impl TypingStyle {
     pub fn is_empty(&self) -> bool {
         self.named.is_none()
@@ -15,17 +24,17 @@ impl TypingStyle {
             && self.inherited.is_none()
             && !self.link_disabled
     }
-    pub fn for_repeat(&self) -> Self {
-        Self {
+    pub fn for_repeat(&self) -> RepeatedTypingStyle {
+        RepeatedTypingStyle {
             named: self.named.clone(),
             values: self.values.clone(),
-            inherited: None,
             link_disabled: self.link_disabled,
         }
     }
 }
 // Values enter only after finite-value validation by Document.
 impl Eq for TypingStyle {}
+impl Eq for RepeatedTypingStyle {}
 impl CommandInterpreter {
     pub(crate) fn restore_typing_style(
         &mut self,

@@ -194,74 +194,6 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::layout::{MockTextMeasurementProvider, RegionalLayoutCacheLimits};
-
-    #[test]
-    fn failed_link_centering_publishes_the_revealed_cursor_and_retains_valid_geometry() {
-        let source = "line\n".repeat(200);
-        let mut core = Core::new(Document::new(source.clone()));
-        let view = core.add_view(MockTextMeasurementProvider::new(), 400., 180.);
-        let layout = &core.views[&view].layout;
-        let snapshot = layout.snapshot().unwrap();
-        let row = snapshot.rows.last().unwrap();
-        let offset = row.text_range.start;
-        let fragment = format!("L{}", row.hard_line_index + 1);
-        let top = row.reveal_bounds().end - layout.height();
-        let layout_revision = snapshot.revision;
-        assert!(row.hard_line_index < 199);
-        core.views
-            .get_mut(&view)
-            .unwrap()
-            .layout
-            .set_viewport_top(top)
-            .unwrap();
-        assert_eq!(
-            viewport_extension_needed(&core.views[&view]),
-            (false, false)
-        );
-        // Eviction preserves the exact displayed snapshot. Only extending the
-        // centered viewport will now require new provider work.
-        core.views
-            .get_mut(&view)
-            .unwrap()
-            .layout
-            .set_regional_cache_limits(RegionalLayoutCacheLimits {
-                max_hard_lines: 0,
-                max_visual_rows: 0,
-                max_estimated_bytes: 0,
-            });
-        core.views.get_mut(&view).unwrap().engine.clear_caches();
-        let provider = core.views.get_mut(&view).unwrap().engine.provider_mut();
-        let calls = provider.batch_calls();
-        provider.fail_next_batches(2, "linked centering failed");
-        let result = core
-            .navigate_to_link_fragment(
-                view,
-                core.document.id(),
-                core.document.revision(),
-                &fragment,
-            )
-            .unwrap()
-            .unwrap();
-        assert!(result.layout_changed && !result.document_changed);
-        assert_eq!(core.command_state(view).unwrap().cursor(), offset);
-        assert_eq!(
-            core.views[&view].engine.provider().batch_calls(),
-            calls + 2,
-            "only the centering refinement attempted shaping and its bounded fallback"
-        );
-        let layout = core.layout(view).unwrap();
-        assert!(layout.last_error().is_some());
-        assert_eq!(layout.viewport_top(), top);
-        assert_eq!(layout.snapshot().unwrap().revision, layout_revision);
-        assert_eq!(core.document.source_bytes(), source.as_bytes());
-        assert!(!core.document.history_status().is_dirty);
-    }
-}
-
 impl<P: TextMeasurementProvider> Core<P> {
     pub fn edit_reference(
         &mut self,
@@ -397,5 +329,73 @@ impl<P: TextMeasurementProvider> Core<P> {
             reference,
             selection,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{MockTextMeasurementProvider, RegionalLayoutCacheLimits};
+
+    #[test]
+    fn failed_link_centering_publishes_the_revealed_cursor_and_retains_valid_geometry() {
+        let source = "line\n".repeat(200);
+        let mut core = Core::new(Document::new(source.clone()));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 400., 180.);
+        let layout = &core.views[&view].layout;
+        let snapshot = layout.snapshot().unwrap();
+        let row = snapshot.rows.last().unwrap();
+        let offset = row.text_range.start;
+        let fragment = format!("L{}", row.hard_line_index + 1);
+        let top = row.reveal_bounds().end - layout.height();
+        let layout_revision = snapshot.revision;
+        assert!(row.hard_line_index < 199);
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .layout
+            .set_viewport_top(top)
+            .unwrap();
+        assert_eq!(
+            viewport_extension_needed(&core.views[&view]),
+            (false, false)
+        );
+        // Eviction preserves the exact displayed snapshot. Only extending the
+        // centered viewport will now require new provider work.
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .layout
+            .set_regional_cache_limits(RegionalLayoutCacheLimits {
+                max_hard_lines: 0,
+                max_visual_rows: 0,
+                max_estimated_bytes: 0,
+            });
+        core.views.get_mut(&view).unwrap().engine.clear_caches();
+        let provider = core.views.get_mut(&view).unwrap().engine.provider_mut();
+        let calls = provider.batch_calls();
+        provider.fail_next_batches(2, "linked centering failed");
+        let result = core
+            .navigate_to_link_fragment(
+                view,
+                core.document.id(),
+                core.document.revision(),
+                &fragment,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(result.layout_changed && !result.document_changed);
+        assert_eq!(core.command_state(view).unwrap().cursor(), offset);
+        assert_eq!(
+            core.views[&view].engine.provider().batch_calls(),
+            calls + 2,
+            "only the centering refinement attempted shaping and its bounded fallback"
+        );
+        let layout = core.layout(view).unwrap();
+        assert!(layout.last_error().is_some());
+        assert_eq!(layout.viewport_top(), top);
+        assert_eq!(layout.snapshot().unwrap().revision, layout_revision);
+        assert_eq!(core.document.source_bytes(), source.as_bytes());
+        assert!(!core.document.history_status().is_dirty);
     }
 }

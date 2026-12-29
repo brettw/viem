@@ -117,7 +117,7 @@ impl Document {
                         .has_character_style_assignment(edit.style_id())
                 };
                 let deleting = matches!(
-                    edit,
+                    edit.as_ref(),
                     StyleDefinitionEdit::DeleteBlock(_) | StyleDefinitionEdit::DeleteCharacter(_)
                 );
                 if deleting {
@@ -238,7 +238,7 @@ impl Document {
             text_position_map,
             None,
             self.next_projected_block_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 

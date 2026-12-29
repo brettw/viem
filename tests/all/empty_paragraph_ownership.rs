@@ -167,7 +167,7 @@ fn deleting_final_wrapped_row_keeps_the_preceding_hard_line_and_wraps() {
         assert!(at > source.find('\n').unwrap() + 1);
         place(&mut core, view, at);
         keys(&mut core, view, action);
-        assert_eq!(core.document().source_bytes(), source[..at].as_bytes(), "{action}");
+        assert_eq!(core.document().source_bytes(), &source.as_bytes()[..at], "{action}");
         core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }

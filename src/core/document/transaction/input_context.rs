@@ -229,7 +229,7 @@ impl Document {
             self.revision(),
         )?;
         let mut preview = self.scratch_document();
-        preview.install_transient_state(candidate);
+        preview.install_transient_state(candidate.into());
         let formatted = |source| {
             preview
                 .projection()

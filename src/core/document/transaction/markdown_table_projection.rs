@@ -344,7 +344,7 @@ impl Document {
             map,
             None,
             next_id,
-            PreparedPublication::State(state),
+            PreparedPublication::State(state.into()),
         )))
     }
 }
@@ -649,7 +649,8 @@ impl Document {
         Ok(Regional::Verified(TextEditCandidate {
             state: self
                 .state()
-                .successor(revision, source.clone(), projection, source_hard_lines),
+                .successor(revision, source.clone(), projection, source_hard_lines)
+                .into(),
             work: ProjectionWorkStatistics::regional(
                 stub.len(),
                 projected_bytes,

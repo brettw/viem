@@ -22,7 +22,7 @@ fn changing_the_last_word_of_a_link_after_a_cell_break_preserves_the_link() {
     assert_eq!(fresh.owned_text(), "A\nB\nx\n | \nnext");
     assert_eq!(fresh.owned_text(), core.document().owned_text());
     assert_eq!(fresh.link_at(fresh.text_point(at + 1).unwrap()).unwrap().as_deref(), Some("url"));
-    assert!(edited.starts_with(source[..source.find('&').unwrap()].as_bytes()));
+    assert!(edited.starts_with(&source.as_bytes()[..source.find('&').unwrap()]));
     assert!(edited.ends_with(b"](<url>) | next |"));
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
     assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -241,15 +241,15 @@ fn boundary_backspace_and_delete_stop_at_cell_edges_without_editing() {
                 for forward in [false, true] {
                     let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
                     let cells = document.projection().tables()[0].rows.iter()
-                        .flat_map(|row| row.cells.iter().map(|cell| cell.range.clone())).collect::<Vec<_>>();
-                    for ordinal in 0..cells.len() {
+                        .flat_map(|row| &row.cells);
+                    for (ordinal, cell) in cells.enumerate() {
                         let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
                         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
                         let send = |core: &mut Core<MockTextMeasurementProvider>, event| {
                             if with_layout { core.handle_with_layout(view, event) } else { core.handle(view, event) }
                         };
                         send(&mut core, CoreEvent::Input(InputEvent::key(mode))).unwrap();
-                        let at = if forward { cells[ordinal].end } else { cells[ordinal].start };
+                        let at = if forward { cell.range.end } else { cell.range.start };
                         let revision = core.document().revision();
                         send(&mut core, CoreEvent::PlaceCursor { document_revision: revision,
                             text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();

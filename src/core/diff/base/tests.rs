@@ -58,7 +58,14 @@ fn repository(name: &str) -> Option<(TempDirectory, GitRepository)> {
 #[test]
 fn git_statistics_preserve_rename_paths_binary_files_and_line_counts() {
     let root = Path::new("/repo");
-    let output = b":a M\0dir/a b.txt\0:a R087\0old.txt\0new.txt\0:a D\0gone.txt\0:a A\0added.txt\0-\t-\tadded.txt\02\t3\tdir/a b.txt\00\t4\tgone.txt\01\t2\t\0old.txt\0new.txt\0";
+    let output = b":a M\0dir/a b.txt\0\
+                   :a R087\0old.txt\0new.txt\0\
+                   :a D\0gone.txt\0\
+                   :a A\0added.txt\0\
+                   -\t-\tadded.txt\0\
+                   2\t3\tdir/a b.txt\0\
+                   0\t4\tgone.txt\0\
+                   1\t2\t\0old.txt\0new.txt\0";
     let files = parse_file_stats(output, root).unwrap();
     assert_eq!(
         files,

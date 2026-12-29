@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 /// Verified source patches for formatted payload edits and the candidate
 /// built from them.
@@ -404,7 +405,7 @@ impl Document {
             )
             .map(|state| TextEditCandidate {
                 work: ProjectionWorkStatistics::full(&state),
-                state,
+                state: state.into(),
                 reprojected_region: None,
                 block_ids_already_reconciled: false,
                 next_projected_block_id: self.next_projected_block_id,
@@ -429,7 +430,7 @@ impl Document {
             next_projected_block_id: reconciled_next_projected_block_id,
         } = built?;
         if formatted_text_changed && !block_ids_already_reconciled {
-            candidate
+            Arc::make_mut(&mut candidate)
                 .projection
                 .install_persistent_text_edits(self.projection(), &edits)
                 .map_err(DocumentError::FormattedTextStorage)?;
@@ -451,7 +452,7 @@ impl Document {
         let next_projected_block_id = if !formatted_text_changed || block_ids_already_reconciled {
             reconciled_next_projected_block_id
         } else {
-            candidate
+            Arc::make_mut(&mut candidate)
                 .projection
                 .install_reconciled_format_block_ids(
                     self.format(),
@@ -941,7 +942,7 @@ impl Document {
         }
         let mut candidate = built.state;
         if !built.block_ids_already_reconciled {
-            candidate
+            Arc::make_mut(&mut candidate)
                 .projection
                 .install_persistent_text_edits(self.projection(), &text_edits)
                 .map_err(DocumentError::FormattedTextStorage)?;
@@ -966,7 +967,7 @@ impl Document {
         let next_projected_block_id = if built.block_ids_already_reconciled {
             built.next_projected_block_id
         } else {
-            candidate
+            Arc::make_mut(&mut candidate)
                 .projection
                 .install_reconciled_format_block_ids(
                     self.format(),
@@ -1319,7 +1320,7 @@ impl Document {
             text_position_map,
             None,
             next_projected_block_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 
@@ -1407,7 +1408,7 @@ impl Document {
             map,
             None,
             self.next_projected_block_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 

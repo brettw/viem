@@ -779,7 +779,6 @@ fn host_key(
             entries.as_ptr()
         },
         clipboard_count: entries.len() as u64,
-        ..ViemCommandTurnContext::default()
     };
     let mut outcome = ViemCoreOutcome::default();
     let mut effects = 0;
@@ -870,7 +869,6 @@ fn host_context_turns_exchange_clipboards_and_own_raw_ex_effects() {
     let bad_context = ViemCommandTurnContext {
         clipboards: &bad_entry,
         clipboard_count: 1,
-        ..ViemCommandTurnContext::default()
     };
     assert_eq!(
         unsafe {
@@ -1723,7 +1721,6 @@ fn document_state_tracks_pipeline_history_file_format_and_native_save_point() {
             encoding: VIEM_ENCODING_UTF16_LE,
             format: VIEM_FORMAT_MARKDOWN,
             file_format: VIEM_FILE_FORMAT_DETECT,
-            ..ViemDocumentOptions::default()
         },
     );
     let initial = document_state(&core);
@@ -1796,7 +1793,6 @@ fn document_state_tracks_pipeline_history_file_format_and_native_save_point() {
     let saved = ViemMarkSaved {
         document_id: edited.document_id,
         document_revision: edited.document_revision,
-        ..ViemMarkSaved::default()
     };
     assert_eq!(
         unsafe { viem_core_mark_saved(core.handle, &saved) },
@@ -1817,7 +1813,6 @@ fn document_state_tracks_pipeline_history_file_format_and_native_save_point() {
         file_format: VIEM_FILE_FORMAT_UNIX,
         document_id: clean.document_id,
         document_revision: clean.document_revision,
-        ..ViemSetFileFormat::default()
     };
     assert_eq!(
         unsafe { viem_core_view_set_file_format(core.handle, view, &format_request, &mut outcome) },
@@ -1858,7 +1853,6 @@ fn document_state_tracks_pipeline_history_file_format_and_native_save_point() {
     let stale_save = ViemMarkSaved {
         document_id: converted.document_id,
         document_revision: converted.document_revision,
-        ..ViemMarkSaved::default()
     };
     assert_eq!(
         unsafe {
@@ -1907,7 +1901,6 @@ fn document_state_tracks_pipeline_history_file_format_and_native_save_point() {
     let exact_save = ViemMarkSaved {
         document_id: current.document_id,
         document_revision: current.document_revision,
-        ..ViemMarkSaved::default()
     };
     assert_eq!(
         unsafe { viem_core_mark_saved(core.handle, &exact_save) },
@@ -1961,7 +1954,7 @@ fn default_column_width_shapes_only_one_default_glyph_in_a_large_document() {
     assert_eq!(unsafe{viem_core_view_default_column_width(core.handle,view,&mut width)},ViemStatus::Ok);
     assert_eq!(width,original);assert_eq!(context.last_requested_scale,1.5);assert_eq!(context.shape_calls,calls+1);
     assert_eq!(viem_core_view_remove(core.handle,view),ViemStatus::Ok);
-    width=-1.0;
+    width = -1.0;
     assert_eq!(unsafe{viem_core_view_default_column_width(core.handle,view,&mut width)},ViemStatus::InvalidView);assert_eq!(width,-1.0);
 }
 
@@ -2056,7 +2049,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         file_format: VIEM_FILE_FORMAT_DETECT,
         document_id: before.document_id,
         document_revision: before.document_revision,
-        ..ViemSetFileFormat::default()
     };
     assert_eq!(
         unsafe { viem_core_view_set_file_format(core.handle, first, &invalid, &mut outcome) },
@@ -2066,7 +2058,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         file_format: VIEM_FILE_FORMAT_DOS,
         document_id: before.document_id,
         document_revision: before.document_revision.saturating_add(1),
-        ..ViemSetFileFormat::default()
     };
     assert_eq!(
         unsafe { viem_core_view_set_file_format(core.handle, first, &stale, &mut outcome) },
@@ -2076,7 +2067,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         file_format: VIEM_FILE_FORMAT_DOS,
         document_id: before.document_id.saturating_add(1),
         document_revision: before.document_revision,
-        ..ViemSetFileFormat::default()
     };
     assert_eq!(
         unsafe {
@@ -2088,7 +2078,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         file_format: VIEM_FILE_FORMAT_MAC,
         document_id: before.document_id,
         document_revision: before.document_revision,
-        ..ViemSetFileFormat::default()
     };
     assert_eq!(
         unsafe { viem_core_view_set_file_format(core.handle, second, &rejected, &mut outcome) },
@@ -2100,7 +2089,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         file_format: VIEM_FILE_FORMAT_DOS,
         document_id: before.document_id,
         document_revision: before.document_revision,
-        ..ViemSetFileFormat::default()
     };
     assert_eq!(
         unsafe { viem_core_view_set_file_format(core.handle, second, &valid, &mut outcome) },
@@ -3573,7 +3561,6 @@ fn viewport_origin_api_is_identity_bound_bounded_and_atomic() {
             expected_configuration_generation: state.configuration_generation,
             expected_measurement_environment_id: state.measurement_environment_id,
             expected_metrics_generation: state.metrics_generation,
-            ..ViemViewportOrigin::default()
         };
     let upward = request_from_state(state, 20.0, 1_000.0);
     assert_eq!(
@@ -4594,7 +4581,6 @@ fn readonly_and_recovered_flags_are_exact_buffer_policies_and_save_clears_recove
     let saved = ViemMarkSaved {
         document_id: initial.document_id,
         document_revision: initial.document_revision,
-        ..ViemMarkSaved::default()
     };
     assert_eq!(
         unsafe { viem_core_mark_saved(core.handle, &saved) },
@@ -4849,7 +4835,8 @@ fn middle_click_uses_the_insertion_hit_and_rejects_stale_layout() {
         ..ViemClipboardTurnEntry::default()
     };
     let clipboard = ViemCommandTurnContext {
-        clipboards: &entry, clipboard_count: 1, ..ViemCommandTurnContext::default()
+        clipboards: &entry,
+        clipboard_count: 1,
     };
     let mut effects = 0;
     assert_eq!(unsafe {
@@ -4930,7 +4917,6 @@ fn current_host_context_checks_targets_counts_and_nested_output_aliases() {
         let context = ViemCommandTurnContext {
             clipboards: &entry,
             clipboard_count: 1,
-            ..ViemCommandTurnContext::default()
         };
         let mut effects = 0;
         // Deliberately overlap a nested readable field with writable output;

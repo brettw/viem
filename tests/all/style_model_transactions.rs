@@ -27,7 +27,7 @@ fn update_heading(document: &Document, size: f32, margin_bottom: f32) -> StyleMo
     heading.block.margin_bottom = Some(margin_bottom);
     configure(
         document,
-        ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(heading)),
+        ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(heading)),
     )
 }
 
@@ -129,7 +129,7 @@ fn failed_and_stale_configuration_edits_publish_nothing() {
     let error = document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::InsertCharacter {
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::InsertCharacter {
                 style: invalid,
                 metadata: StyleDefinitionMetadata::generated("Broken"),
             }),
@@ -167,7 +167,7 @@ fn update_base_for_plain(document: &Document, size: f32) -> StyleModelRequest {
     paragraph.character.size = Some((size).into());
     configure(
         document,
-        ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(paragraph)),
+        ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(paragraph)),
     )
 }
 
@@ -228,7 +228,7 @@ fn dependency_summary_names_descendants_but_not_unrelated_styles() {
         document
             .apply_style_request(configure(
                 &document,
-                ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::InsertCharacter {
+                ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::InsertCharacter {
                     style: CharacterStyle {
                         id: StyleId::from(id),
                         based_on: parent,
@@ -249,7 +249,7 @@ fn dependency_summary_names_descendants_but_not_unrelated_styles() {
     let committed = document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(parent)),
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateCharacter(parent)),
         ))
         .unwrap();
     let change = committed.summary().style_change().unwrap();
@@ -272,7 +272,7 @@ fn in_use_delete_and_incompatible_document_assignment_are_structured() {
     markdown
         .apply_style_request(configure(
             &markdown,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::DeleteBlock(
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::DeleteBlock(
                 StyleId::from("Heading1"),
             )),
         ))
@@ -452,7 +452,7 @@ fn base_definition_and_document_style_assignment_require_configuration_authority
     let committed = document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(
                 base_document,
             )),
         ))
@@ -483,7 +483,7 @@ fn base_definition_and_document_style_assignment_require_configuration_authority
     document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::InsertBlock {
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::InsertBlock {
                 style: custom,
                 metadata: StyleDefinitionMetadata::generated("Writing Canvas"),
             }),
@@ -606,7 +606,7 @@ fn unused_configuration_definitions_support_insert_update_and_delete() {
     document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::InsertBlock {
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::InsertBlock {
                 style: style.clone(),
                 metadata: StyleDefinitionMetadata::generated("Body Indented"),
             }),
@@ -622,13 +622,13 @@ fn unused_configuration_definitions_support_insert_update_and_delete() {
     document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateBlock(updated)),
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateBlock(updated)),
         ))
         .unwrap();
     document
         .apply_style_request(configure(
             &document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::DeleteBlock(
+            ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::DeleteBlock(
                 style.id.clone(),
             )),
         ))
@@ -656,7 +656,7 @@ fn clearing_a_character_override_reports_contextual_heading_metric_changes() {
             document
                 .apply_style_request(configure(
                     &document,
-                    ConfigurationStyleIntent::EditDefinition(
+                    ConfigurationStyleIntent::edit_definition(
                         StyleDefinitionEdit::InsertCharacter {
                             style: CharacterStyle {
                                 id: target.into(),
@@ -683,7 +683,7 @@ fn clearing_a_character_override_reports_contextual_heading_metric_changes() {
         document
             .apply_style_request(configure(
                 &document,
-                ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(
+                ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateCharacter(
                     code,
                 )),
             ))
@@ -710,7 +710,7 @@ fn clearing_a_character_override_reports_contextual_heading_metric_changes() {
         let committed = document
             .apply_style_request(configure(
                 &document,
-                ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(
+                ConfigurationStyleIntent::edit_definition(StyleDefinitionEdit::UpdateCharacter(
                     style,
                 )),
             ))

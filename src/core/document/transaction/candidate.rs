@@ -186,13 +186,6 @@ impl<T> Regional<T> {
             Self::Declined(_) => None,
         }
     }
-
-    pub(super) fn map<U>(self, f: impl FnOnce(T) -> U) -> Regional<U> {
-        match self {
-            Self::Verified(value) => Regional::Verified(f(value)),
-            Self::Declined(reason) => Regional::Declined(reason),
-        }
-    }
 }
 
 /// Unwrap a verified [`Regional`] value, or return its decline from the

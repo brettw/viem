@@ -503,7 +503,10 @@ fn projected_markdown_rows(document: &Document, required: &std::collections::BTr
     let decoded = document.encoding().decode(&document.source_bytes())?;
     let normalized = normalize(&decoded, document.file_format());
     let syntax = super::markdown_syntax::Blocks::parse(
-        &super::markdown_syntax::grammar_text(&normalized), super::markdown_syntax::ParseContext::Document).to_source(&normalized);
+        &super::markdown_syntax::grammar_text(&normalized),
+        super::markdown_syntax::ParseContext::Document,
+    )
+    .into_source_offsets(&normalized);
     let mut result = std::collections::BTreeMap::<usize, PhysicalHardLine>::new();
     for &index in required {
         let info = snapshot.line(index).ok_or(DocumentError::HardLineTransferProjectionMismatch)?;

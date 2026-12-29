@@ -1519,7 +1519,7 @@ impl Sink {
         let mut file = std::fs::File::create(out.join(format!("{label}-findings.jsonl"))).unwrap();
         let mut summary = std::fs::File::create(out.join(format!("{label}-summary.txt"))).unwrap();
         let mut rows: Vec<_> = map.iter().collect();
-        rows.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        rows.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
         let cases = self.cases.lock().unwrap();
         let mut case_file = std::io::BufWriter::new(
             std::fs::File::create(out.join(format!("{label}-cases.jsonl"))).unwrap(),

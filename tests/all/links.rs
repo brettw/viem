@@ -315,7 +315,7 @@ fn link_paint_change_reuses_shaping_but_font_change_invalidates_it() {
     let request = StyleModelRequest::new(
         document.id(),
         document.revision(),
-        StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+        StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
             StyleDefinitionEdit::UpdateCharacter(link.clone()),
         )),
     );
@@ -336,7 +336,7 @@ fn link_paint_change_reuses_shaping_but_font_change_invalidates_it() {
     let request = StyleModelRequest::new(
         document.id(),
         document.revision(),
-        StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+        StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
             StyleDefinitionEdit::UpdateCharacter(link),
         )),
     );
@@ -416,7 +416,7 @@ fn deleting_link_style_never_leaves_an_undefined_layout_reference() {
         let request = StyleModelRequest::new(
             document.id(),
             document.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::DeleteCharacter("Link".into()),
             )),
         );
@@ -468,7 +468,7 @@ fn deleted_link_appearance_survives_core_viewport_capture_install_and_edit() {
             .apply_style_request(StyleModelRequest::new(
                 document.id(),
                 document.revision(),
-                StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+                StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                     StyleDefinitionEdit::DeleteCharacter("Link".into()),
                 )),
             ))

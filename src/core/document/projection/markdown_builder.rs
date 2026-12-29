@@ -15,7 +15,7 @@ pub(super) fn project_markdown(
             super::super::markdown_syntax::ParseContext::Interior
         },
     )
-    .to_source(normalized);
+    .into_source_offsets(normalized);
     let definitions = super::super::markdown_syntax::definitions(
         &normalized.text,
         if document_start {
@@ -1412,13 +1412,12 @@ fn project_fenced_code(
     let body_start = line_index + 1;
     let body_end = closing;
     if body_start < body_end {
-        for index in body_start..body_end {
+        let indent = normalized.text[fence_start..line.end]
+            .bytes()
+            .take_while(|byte| *byte == b' ')
+            .count();
+        for (index, row) in input_lines[..body_end].iter().enumerate().skip(body_start) {
             let output_start = builder.output.len();
-            let row = &input_lines[index];
-            let indent = normalized.text[fence_start..line.end]
-                .bytes()
-                .take_while(|byte| *byte == b' ')
-                .count();
             let trim = normalized.text[row.clone()]
                 .bytes()
                 .take_while(|byte| *byte == b' ')

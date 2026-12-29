@@ -97,7 +97,7 @@ fn counted_register_delete_retries_once_and_records_one_macro_command() {
     assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
     assert!(result.document_changed);
     assert!(result.layout_changed);
-    assert_eq!(core.document().source_bytes(), source[removed..].as_bytes());
+    assert_eq!(core.document().source_bytes(), &source.as_bytes()[removed..]);
     assert_eq!(
         core.command_state(view)
             .unwrap()
@@ -112,9 +112,9 @@ fn counted_register_delete_retries_once_and_records_one_macro_command() {
     assert!(!core.document().history_status().can_undo);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
         .unwrap();
-    assert_eq!(core.document().source_bytes(), source[removed..].as_bytes());
+    assert_eq!(core.document().source_bytes(), &source.as_bytes()[removed..]);
     keys(&mut core, view, "u@z");
-    assert_eq!(core.document().source_bytes(), source[removed..].as_bytes());
+    assert_eq!(core.document().source_bytes(), &source.as_bytes()[removed..]);
     assert_eq!(
         core.command_state(view).unwrap().cursor(),
         0,
@@ -185,7 +185,7 @@ fn extension_failure_keeps_operator_state_and_another_views_open_undo_group() {
 
     let retried = core.handle_with_layout(reader, event('j')).unwrap();
     assert_eq!(retried.command.unwrap().status, CommandStatus::Complete);
-    assert_eq!(core.document().source_bytes(), source[removed..].as_bytes());
+    assert_eq!(core.document().source_bytes(), &source.as_bytes()[removed..]);
     assert_eq!(
         core.command_state(reader)
             .unwrap()
@@ -224,7 +224,7 @@ fn clipboard_delete_publishes_only_the_successful_retry_write() {
         command.clipboard_writes[0].content().plain_text(),
         &source[..removed]
     );
-    assert_eq!(core.document().source_bytes(), source[removed..].as_bytes());
+    assert_eq!(core.document().source_bytes(), &source.as_bytes()[removed..]);
     keys(&mut core, view, "u");
     assert_eq!(core.document().source_bytes(), source.as_bytes());
 }

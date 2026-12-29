@@ -585,7 +585,7 @@ impl StyleDefinitionEdit {
 /// synthetic definitions remain read-only.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfigurationStyleIntent {
-    EditDefinition(StyleDefinitionEdit),
+    EditDefinition(Box<StyleDefinitionEdit>),
     /// Assign a generated/configuration Document-role style to the formatted
     /// root. This is not a persisted content assignment.
     AssignDocumentStyle(StyleId),
@@ -593,6 +593,12 @@ pub enum ConfigurationStyleIntent {
     ClearDocumentCanvas(BTreeSet<StyleProperty>),
     SetDocumentDefaultCharacter(CharacterProperties),
     ClearDocumentDefaultCharacter(BTreeSet<StyleProperty>),
+}
+
+impl ConfigurationStyleIntent {
+    pub fn edit_definition(edit: StyleDefinitionEdit) -> Self {
+        Self::EditDefinition(Box::new(edit))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Hash)]

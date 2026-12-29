@@ -101,7 +101,8 @@ fn snapshots_and_invalid_splices_preserve_old_dependencies() {
     tree.splice(1..2, [LineIndentation::new(9)]).unwrap();
     assert_eq!(snapshot.anchor(2), Some(1));
     assert_eq!(tree.anchor(2), Some(0));
-    assert!(tree.splice(3..2, [LineIndentation::new(0)]).is_err());
+    let reversed = std::ops::Range { start: 3, end: 2 };
+    assert!(tree.splice(reversed, [LineIndentation::new(0)]).is_err());
     assert!(tree.splice(0..100, [LineIndentation::new(0)]).is_err());
     assert_eq!(tree.anchor(2), Some(0));
     tree.splice(0..tree.len(), []).unwrap();

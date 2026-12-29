@@ -4,15 +4,6 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 # Code quality follow-ups
 
-## Structure
-
-- **Reduce the remaining clippy warnings** (125, from 679). The mechanical
-  ones are fixed, and four readability lints are allowed in `Cargo.toml`. The
-  rest need judgment: `needless_update` in test fixtures (22, not
-  machine-fixable), `large_enum_variant` (19, boxing changes allocation),
-  `items_after_test_module` (16, moves code), `if_same_then_else` (8) and
-  small groups.
-
 ## Formatted text
 
 - **Share forward and reverse grapheme traversal** across the text tree,

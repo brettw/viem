@@ -271,7 +271,7 @@ mod markdown_text_tests {
                 .map(|i| {
                     let at = 7 + 3 * i;
                     let output_at = at + i * (1 - remove);
-                    expected.splice(output_at..output_at + remove, [b'b']);
+                    expected.splice(output_at..output_at + remove, *b"b");
                     TextEdit::new(at..at + remove, "b")
                 })
                 .collect();

@@ -12,7 +12,7 @@ fn markdown_paragraph_assignment_capabilities_match_model_support() {
         custom.id = "Custom".into();
         custom.based_on = Some("Paragraph".into());
         document.apply_style_request(StyleModelRequest::new(document.id(), document.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::InsertBlock { style: custom, metadata: StyleDefinitionMetadata::generated("Custom") }
             )))).unwrap();
         let export = export_style_sheet(&document).unwrap();

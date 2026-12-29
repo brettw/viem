@@ -116,13 +116,10 @@ fn integer_key(text: &str, radix: u32) -> Option<i64> {
     })?;
     let negative = start > 0 && bytes[start - 1] == b'-';
     let mut at = start;
-    if radix == 16 && bytes.get(at) == Some(&b'0') && matches!(bytes.get(at + 1), Some(b'x' | b'X'))
-    {
-        at += 2;
-    } else if radix == 2
-        && bytes.get(at) == Some(&b'0')
-        && matches!(bytes.get(at + 1), Some(b'b' | b'B'))
-    {
+    if matches!(
+        (radix, &bytes[at..]),
+        (16, [b'0', b'x' | b'X', ..]) | (2, [b'0', b'b' | b'B', ..])
+    ) {
         at += 2;
     }
     let limit = if negative {

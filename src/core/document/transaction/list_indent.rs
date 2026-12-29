@@ -487,7 +487,7 @@ impl Document {
         let mut prepared = self.prepare_source_only_patches(patches)?;
         if let PreparedPublication::State(candidate) = &mut prepared.publication {
             if separator.is_some() {
-                candidate.transient_list_separator = separator;
+                std::sync::Arc::make_mut(candidate).transient_list_separator = separator;
             }
         }
         let PreparedPublication::State(candidate) = &prepared.publication else {
@@ -668,7 +668,7 @@ fn markdown_patches(
             document.projection().source_content_start(),
         ),
     )
-    .to_source(input);
+    .into_source_offsets(input);
     let mut quotes = super::super::markdown_quotes::classify_with_syntax(input, &syntax);
     // Move the item's inner quotes with it. Only quotes enclosing the list
     // remain outside the indentation patch; stripping every quote would add

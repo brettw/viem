@@ -111,39 +111,6 @@ pub unsafe extern "C" fn viem_set_theme_names(names: *const u8, length: u64) -> 
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn file_continuations_validate_regions_before_touching_core_state() {
-        let mut outcome = ViemCoreOutcome::default();
-        unsafe {
-            assert_eq!(
-                viem_core_view_read_file(0, 0, 0, 0, 0, 0, std::ptr::null(), 1, &mut outcome),
-                ViemStatus::NullPointer
-            );
-            let aliased = (&outcome as *const ViemCoreOutcome).cast::<u8>();
-            assert_eq!(
-                viem_core_view_read_file(0, 0, 0, 0, 0, 0, aliased, 1, &mut outcome),
-                ViemStatus::InvalidArgument
-            );
-            let mut effects = 0;
-            assert_eq!(
-                viem_core_view_execute_command_line(
-                    0,
-                    0,
-                    std::ptr::null(),
-                    1,
-                    std::ptr::null(),
-                    &mut outcome,
-                    &mut effects
-                ),
-                ViemStatus::NullPointer
-            );
-        }
-    }
-}
-
 /// Resume/cancel exactly the script token returned in the last effect batch.
 /// Native I/O must complete outside the serial core lease. `success = 0`
 /// discards the remaining script after cancellation/failure; a stale token
@@ -204,4 +171,37 @@ fn export_script_outcome(core: &Core<CTextMeasurementProvider>, view: ViemViewId
         core.command_state(id).ok_or(ViemStatus::InvalidView)?, clipboard, outcome.command);
     if effects.is_some() { summary.flags |= VIEM_OUTCOME_HAS_EXTERNAL_EFFECTS; }
     Ok((summary, effects))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn file_continuations_validate_regions_before_touching_core_state() {
+        let mut outcome = ViemCoreOutcome::default();
+        unsafe {
+            assert_eq!(
+                viem_core_view_read_file(0, 0, 0, 0, 0, 0, std::ptr::null(), 1, &mut outcome),
+                ViemStatus::NullPointer
+            );
+            let aliased = (&outcome as *const ViemCoreOutcome).cast::<u8>();
+            assert_eq!(
+                viem_core_view_read_file(0, 0, 0, 0, 0, 0, aliased, 1, &mut outcome),
+                ViemStatus::InvalidArgument
+            );
+            let mut effects = 0;
+            assert_eq!(
+                viem_core_view_execute_command_line(
+                    0,
+                    0,
+                    std::ptr::null(),
+                    1,
+                    std::ptr::null(),
+                    &mut outcome,
+                    &mut effects
+                ),
+                ViemStatus::NullPointer
+            );
+        }
+    }
 }

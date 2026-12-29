@@ -88,7 +88,7 @@ pub fn split_bar(src: &[u8], start: usize, comment: bool, keep_escapes: bool) ->
             if byte == b'|' {
                 return (out, Next::Column(at + 1));
             }
-            return (out, Next::NextLine);
+            return (out, Next::Line);
         }
         out.push(byte);
         at += 1;
@@ -96,7 +96,7 @@ pub fn split_bar(src: &[u8], start: usize, comment: bool, keep_escapes: bool) ->
     if comment {
         trim_trailing(&mut out);
     }
-    (out, Next::NextLine)
+    (out, Next::Line)
 }
 
 fn trim_trailing(bytes: &mut Vec<u8>) {
@@ -113,9 +113,9 @@ fn trim_trailing(bytes: &mut Vec<u8>) {
 fn after_expression(src: &[u8], at: usize, comment: bool) -> Result<Next, VimError> {
     let at = skip_white(src, at);
     match src.get(at) {
-        None => Ok(Next::NextLine),
+        None => Ok(Next::Line),
         Some(b'|') => Ok(Next::Column(at + 1)),
-        Some(b'"') if comment => Ok(Next::NextLine),
+        Some(b'"') if comment => Ok(Next::Line),
         Some(_) => Err(VimError::trailing(&src[at..])),
     }
 }
@@ -125,7 +125,7 @@ fn after_expression(src: &[u8], at: usize, comment: bool) -> Result<Next, VimErr
 /// failure point.
 pub(crate) fn next_after_failure(src: &[u8], at: usize) -> Next {
     let at = skip_white(src, at);
-    if src.get(at) == Some(&b'|') { Next::Column(at + 1) } else { Next::NextLine }
+    if src.get(at) == Some(&b'|') { Next::Column(at + 1) } else { Next::Line }
 }
 
 /// Scan to the next unquoted `|` without evaluating; used when an
@@ -150,7 +150,7 @@ fn skip_to_bar(src: &[u8], mut at: usize) -> Next {
         }
         at += 1;
     }
-    Next::NextLine
+    Next::Line
 }
 
 /// Modifiers recognized before a command name: (full name, minimum length).
@@ -476,8 +476,8 @@ pub(crate) fn execute_command(rt: &mut Runtime, host: &mut dyn ScriptHost, line:
     let src = line.as_bytes();
     let header = match parse_header(src, col, !rt.vim9()) {
         Ok(Some(header)) => header,
-        Ok(None) => return outcome(Next::NextLine, Ok(())),
-        Err(err) => return if executing { error(Next::NextLine, err) } else { outcome(Next::NextLine, Ok(())) },
+        Ok(None) => return outcome(Next::Line, Ok(())),
+        Err(err) => return if executing { error(Next::Line, err) } else { outcome(Next::Line, Ok(())) },
     };
     if header.start > col {
         let silent = header.modifiers.silent && !header.modifiers.unsilent;
@@ -492,14 +492,14 @@ pub(crate) fn execute_command(rt: &mut Runtime, host: &mut dyn ScriptHost, line:
     if header.name.is_empty() {
         let at = header.arg;
         let next = match src.get(at) {
-            None => Next::NextLine,
+            None => Next::Line,
             Some(b'|') => Next::Column(at + 1),
-            Some(b'"') => Next::NextLine,
+            Some(b'"') => Next::Line,
             Some(_) => {
                 return if executing {
-                    error(Next::NextLine, VimError::new(492, format!("Not an editor command: {}", String::from_utf8_lossy(&src[header.start..]))))
+                    error(Next::Line, VimError::new(492, format!("Not an editor command: {}", String::from_utf8_lossy(&src[header.start..]))))
                 } else {
-                    outcome(Next::NextLine, Ok(()))
+                    outcome(Next::Line, Ok(()))
                 }
             }
         };
@@ -526,14 +526,14 @@ pub(crate) fn execute_command(rt: &mut Runtime, host: &mut dyn ScriptHost, line:
         match find_user_command(rt, &name_text) {
             Ok(Some(command)) => return run_user_command(rt, host, src, &header, command, executing),
             Ok(None) => {}
-            Err(err) => return if executing { error(Next::NextLine, err) } else { outcome(skip_to_bar(src, header.arg), Ok(())) },
+            Err(err) => return if executing { error(Next::Line, err) } else { outcome(skip_to_bar(src, header.arg), Ok(())) },
         }
     }
     let Some(full) = super::excmds::lookup(&name_text) else {
         if !executing {
-            return outcome(Next::NextLine, Ok(()));
+            return outcome(Next::Line, Ok(()));
         }
-        return error(Next::NextLine, VimError::new(492, format!("Not an editor command: {}", String::from_utf8_lossy(&src[header.start..]))));
+        return error(Next::Line, VimError::new(492, format!("Not an editor command: {}", String::from_utf8_lossy(&src[header.start..]))));
     };
     if full == "@" {
         let (argument, next) = host_argument(src, &header, full);
@@ -682,7 +682,7 @@ pub fn single_host_command(state: &super::ScriptState, line: &str) -> Option<Hos
     let Some(full) = super::excmds::lookup(&name) else {
         // Not a Vim command: the host reports it with its own diagnostics.
         let (argument, next) = split_bar(src, header.arg, true, false);
-        if !matches!(next, Next::NextLine) {
+        if !matches!(next, Next::Line) {
             return None;
         }
         let mut command = host_command(src, &header, "", &argument, 0);
@@ -693,7 +693,7 @@ pub fn single_host_command(state: &super::ScriptState, line: &str) -> Option<Hos
         return None;
     }
     let (argument, next) = host_argument(src, &header, full);
-    if !matches!(next, Next::NextLine) {
+    if !matches!(next, Next::Line) {
         return None;
     }
     // A file type change fires FileType autocommands through the engine.
@@ -780,7 +780,7 @@ fn host_argument(src: &[u8], header: &Header, full: &str) -> (Vec<u8>, Next) {
         if full != "normal" {
             trim_trailing(&mut argument);
         }
-        return (argument, Next::NextLine);
+        return (argument, Next::Line);
     }
     match full {
         "substitute" | "&" | "~" | "smagic" | "snomagic" => substitute_argument(src, at),
@@ -820,7 +820,7 @@ fn syntax_argument(src: &[u8], start: usize) -> (Vec<u8>, Next) {
             }
         }
         if src[at] == b'|' { return (src[start..at].to_vec(), Next::Column(at+1)); }
-        if src[at] == b'"' { return (src[start..at].to_vec(), Next::NextLine); }
+        if src[at] == b'"' { return (src[start..at].to_vec(), Next::Line); }
         // cchar itself can be a separator or a quote (or a space).
         if src[at..].get(..6).is_some_and(|s|s.eq_ignore_ascii_case(b"cchar=")) {
             at += 6;
@@ -834,7 +834,7 @@ fn syntax_argument(src: &[u8], start: usize) -> (Vec<u8>, Next) {
         if at == token_start { at += 1; }
         words += 1;
     }
-    (src[start..].to_vec(), Next::NextLine)
+    (src[start..].to_vec(), Next::Line)
 }
 
 /// The end of `:s`'s pattern and replacement starting at `at`: just after the
@@ -865,7 +865,7 @@ fn substitute_argument(src: &[u8], mut at: usize) -> (Vec<u8>, Next) {
     let start = at;
     at = substitute_pattern_end(src, at);
     if at == src.len() && at > start {
-        return (src[start..].to_vec(), Next::NextLine);
+        return (src[start..].to_vec(), Next::Line);
     }
     // Flags and count.
     while at < src.len() && b"&cegiInp#lr".contains(&src[at]) {
@@ -880,9 +880,9 @@ fn substitute_argument(src: &[u8], mut at: usize) -> (Vec<u8>, Next) {
     trim_trailing(&mut argument);
     match src.get(end) {
         Some(b'|') => (argument, Next::Column(end + 1)),
-        Some(b'"') | None => (argument, Next::NextLine),
+        Some(b'"') | None => (argument, Next::Line),
         // Trailing text is passed on; the host reports it.
-        Some(_) => (src[start..].to_vec(), Next::NextLine),
+        Some(_) => (src[start..].to_vec(), Next::Line),
     }
 }
 
@@ -909,7 +909,7 @@ fn sort_argument(src: &[u8], start: usize) -> (Vec<u8>, Next) {
     }
     let mut argument = src[start.min(src.len())..].to_vec();
     trim_trailing(&mut argument);
-    (argument, Next::NextLine)
+    (argument, Next::Line)
 }
 
 /// `<Leader>`, `<LocalLeader>` and `<SID>` are expanded when a mapping is
@@ -970,7 +970,7 @@ fn skip_script_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], 
             }
             after_expression(src, at, comment).unwrap_or_else(|_| skip_to_bar(src, at))
         }
-        Autocmd | Command => Next::NextLine,
+        Autocmd | Command => Next::Line,
         _ => split_bar(src, header.arg, true, false).1,
     }
 }
@@ -1007,7 +1007,7 @@ fn run_script_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], h
         Endtry => cmd_endtry(rt, host, src, at),
         Throw => cmd_throw(rt, host, src, at),
         Function => super::function_cmd::function_command(rt, host, src, header.arg, header.bang, executing),
-        Endfunction => error(Next::NextLine, VimError::new(193, ":endfunction not inside a function")),
+        Endfunction => error(Next::Line, VimError::new(193, ":endfunction not inside a function")),
         Delfunction => {
             let (argument, next) = split_bar(src, at, true, false);
             outcome(next, super::function_cmd::delfunction(rt, host, &argument, header.bang))
@@ -1024,7 +1024,7 @@ fn run_script_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], h
             match result {
                 Ok(_) => match after_expression(src, end, true) {
                     Ok(next) => outcome(next, Ok(())),
-                    Err(err) => error(Next::NextLine, err),
+                    Err(err) => error(Next::Line, err),
                 },
                 Err(fail) => outcome(skip_to_bar(src, end), Err(fail)),
             }
@@ -1067,7 +1067,7 @@ fn run_script_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], h
             };
             outcome(next, host.execute(rt, &command))
         }
-        Vim9script => outcome(Next::NextLine, super::vim9::start_script(rt, &src[at..])),
+        Vim9script => outcome(Next::Line, super::vim9::start_script(rt, &src[at..])),
         Scriptencoding => {
             let (argument, next) = split_bar(src, at, true, false);
             let encoding = String::from_utf8_lossy(&argument).to_ascii_lowercase();
@@ -1161,7 +1161,7 @@ fn eval_condition(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: u
     let mut eval = Eval::new(rt, host, src, at, evaluate);
     eval.skip_white();
     if eval.at_end() || eval.peek() == b'|' {
-        return (Err(Fail::Error(VimError::new(15, "Invalid expression: \"\""))), Next::NextLine);
+        return (Err(Fail::Error(VimError::new(15, "Invalid expression: \"\""))), Next::Line);
     }
     let value = eval.eval1();
     let end = eval.pos;
@@ -1384,9 +1384,9 @@ fn cmd_for(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &Hea
                 let mut eval = Eval::new(rt, host, src, at, false);
                 let _ = eval.eval1();
                 let end = eval.pos;
-                after_expression(src, end, true).unwrap_or(Next::NextLine)
+                after_expression(src, end, true).unwrap_or(Next::Line)
             }
-            Err(_) => Next::NextLine,
+            Err(_) => Next::Line,
         };
         let result = advance_for(rt, host);
         return outcome(next, result);
@@ -1398,7 +1398,7 @@ fn cmd_for(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &Hea
             let mut cond = Cond::new(CondKind::For, false, active);
             cond.start = start;
             let _ = push_cond(rt, cond);
-            return if active { error(Next::NextLine, err) } else { outcome(Next::NextLine, Ok(())) };
+            return if active { error(Next::Line, err) } else { outcome(Next::Line, Ok(())) };
         }
     };
     let mut types = Vec::with_capacity(annotations.len());
@@ -1409,7 +1409,7 @@ fn cmd_for(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &Hea
                     let mut end = range.start;
                     match super::types::parse_active(src, &mut end, rt, host) {
                         Ok(ty) => Some(ty),
-                        Err(fail) => return outcome(Next::NextLine, Err(fail)),
+                        Err(fail) => return outcome(Next::Line, Err(fail)),
                     }
                 }
                 None => None,
@@ -1418,7 +1418,7 @@ fn cmd_for(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &Hea
     }
     if active && rt.vim9() {
         for target in targets.iter().chain(rest.iter()) {
-            if target.as_bytes().get(1) != Some(&b':') && rt.lookup_variable(host, target.as_bytes(), false).is_ok() {return error(Next::NextLine, VimError::new(1254, "Cannot use declared variable in for loop"));}
+            if target.as_bytes().get(1) != Some(&b':') && rt.lookup_variable(host, target.as_bytes(), false).is_ok() {return error(Next::Line, VimError::new(1254, "Cannot use declared variable in for loop"));}
         }
     }
     let mut eval = Eval::new(rt, host, src, expr_at, active);
@@ -1454,7 +1454,7 @@ fn cmd_for(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &Hea
         (_, Err(err)) if active => failure = Some(Fail::Error(err.clone())),
         _ => {}
     }
-    let next = next.unwrap_or(Next::NextLine);
+    let next = next.unwrap_or(Next::Line);
     if let Err(err) = push_cond(rt, cond) {
         return error(next, err);
     }
@@ -1630,7 +1630,7 @@ fn cmd_catch(rt: &mut Runtime, _host: &mut dyn ScriptHost, src: &[u8], at: usize
     }
     let next = match after_expression(src, end, true) {
         Ok(next) => next,
-        Err(err) => return error(Next::NextLine, err),
+        Err(err) => return error(Next::Line, err),
     };
     let Some(top) = rt.current_frame().and_then(|frame| frame.cstack.last()).cloned() else {
         return error(next, VimError::new(603, ":catch without :try"));
@@ -1738,7 +1738,7 @@ fn cmd_throw(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize)
     let mut eval = Eval::new(rt, host, src, at, true);
     eval.skip_white();
     if eval.at_end() {
-        return error(Next::NextLine, VimError::new(471, "Argument required"));
+        return error(Next::Line, VimError::new(471, "Argument required"));
     }
     let value = eval.eval1();
     let end = eval.pos;
@@ -1748,7 +1748,7 @@ fn cmd_throw(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize)
     };
     let next = match after_expression(src, end, true) {
         Ok(next) => next,
-        Err(err) => return error(Next::NextLine, err),
+        Err(err) => return error(Next::Line, err),
     };
     // The value is converted to a String; a failed conversion is reported
     // directly, even inside :try, as in Vim.
@@ -1773,11 +1773,11 @@ fn cmd_throw(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize)
 
 fn cmd_return(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize) -> CommandOutcome {
     if !rt.frames.iter().any(|frame| matches!(frame.kind, FrameKind::Function)) && rt.current_scope().is_none() {
-        return error(Next::NextLine, VimError::new(133, ":return not inside a function"));
+        return error(Next::Line, VimError::new(133, ":return not inside a function"));
     }
     let at = skip_white(src, at);
     let (value, next) = if at >= src.len() || src[at] == b'|' {
-        (Value::Number(0), after_expression(src, at, true).unwrap_or(Next::NextLine))
+        (Value::Number(0), after_expression(src, at, true).unwrap_or(Next::Line))
     } else {
         let mut eval = Eval::new(rt, host, src, at, true);
         let value = eval.eval1();
@@ -1788,7 +1788,7 @@ fn cmd_return(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize
         };
         let next = match after_expression(src, end, true) {
             Ok(next) => next,
-            Err(err) => return error(Next::NextLine, err),
+            Err(err) => return error(Next::Line, err),
         };
         (value, next)
     };
@@ -1798,19 +1798,19 @@ fn cmd_return(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize
 fn cmd_call(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &Header) -> CommandOutcome {
     let at = header.arg;
     if at >= src.len() {
-        return error(Next::NextLine, VimError::new(471, "Argument required"));
+        return error(Next::Line, VimError::new(471, "Argument required"));
     }
     let range = if header.range.is_empty() {
         None
     } else {
         match host_range(rt, host, &header.range) {
             Ok(range) => Some(range),
-            Err(fail) => return outcome(Next::NextLine, Err(fail)),
+            Err(fail) => return outcome(Next::Line, Err(fail)),
         }
     };
     // Arguments are evaluated at each addressed line, including the first.
     if let Some((first, _)) = range {
-        if let Err(fail) = host_set_line(rt, host, first) { return outcome(Next::NextLine, Err(fail)); }
+        if let Err(fail) = host_set_line(rt, host, first) { return outcome(Next::Line, Err(fail)); }
     }
     let mut eval = Eval::new(rt, host, src, at, true);
     let callee = eval.parse_callee();
@@ -1818,10 +1818,10 @@ fn cmd_call(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &He
     let callee = match callee {
         Ok(callee) => callee,
         // A failed call stops the line outside `:try` (Vim's ex_call()).
-        Err(fail) => return outcome(if rt.trylevel > 0 { next_after_failure(src, end) } else { Next::NextLine }, Err(fail)),
+        Err(fail) => return outcome(if rt.trylevel > 0 { next_after_failure(src, end) } else { Next::Line }, Err(fail)),
     };
     let Some(callee) = callee else {
-        return error(Next::NextLine, VimError::new(129, format!("Function name required: {}", String::from_utf8_lossy(&src[at..]))));
+        return error(Next::Line, VimError::new(129, format!("Function name required: {}", String::from_utf8_lossy(&src[at..]))));
     };
     // More subscripts after the call: evaluate synchronously.
     let rest = skip_white(src, end);
@@ -1862,7 +1862,7 @@ fn cmd_call(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &He
         // A failed call skips the rest of the line outside `:try`, even
         // under `:silent!` (Vim's ex_call() sets no next command).
         let next = if result.is_err() && rt.trylevel == 0 {
-            Next::NextLine
+            Next::Line
         } else {
             after_expression(src, end, true).unwrap_or_else(|_| skip_to_bar(src, end))
         };
@@ -1870,7 +1870,7 @@ fn cmd_call(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: &He
     }
     let next = match after_expression(src, end, true) {
         Ok(next) => next,
-        Err(err) => return error(Next::NextLine, err),
+        Err(err) => return error(Next::Line, err),
     };
     let function = function.unwrap();
     let mut args = callee.funcref.args().to_vec();
@@ -1928,7 +1928,7 @@ fn cmd_execute(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usiz
         }
         position = end;
     }
-    let next = if position < src.len() && src[position] == b'|' { Next::Column(position + 1) } else { Next::NextLine };
+    let next = if position < src.len() && src[position] == b'|' { Next::Column(position + 1) } else { Next::Line };
     if parts.is_empty() {
         return outcome(next, Ok(()));
     }
@@ -1985,7 +1985,7 @@ fn cmd_echo(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], at: usize, 
         }
         position = end;
     }
-    let next = if position < src.len() && src[position] == b'|' { Next::Column(position + 1) } else { Next::NextLine };
+    let next = if position < src.len() && src[position] == b'|' { Next::Column(position + 1) } else { Next::Line };
     match command {
         ScriptCommand::Echo if !started => rt.emit(host, Message::Echo(String::new())),
         ScriptCommand::Echo | ScriptCommand::Echon => {}
@@ -2122,7 +2122,7 @@ fn cmd_autocmd(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: 
     at = skip_white(src, at);
     // `:au! | ...` and `:au!` with nothing else.
     if at >= src.len() || src[at] == b'|' {
-        let next = if at < src.len() { Next::Column(at + 1) } else { Next::NextLine };
+        let next = if at < src.len() { Next::Column(at + 1) } else { Next::Line };
         if bang {
             rt.state.autocmds().remove(group, None, None);
         } else {
@@ -2140,13 +2140,13 @@ fn cmd_autocmd(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: 
         for name in events_text.split(',') {
             match autocmd::event_index(name) {
                 Some(event) => events.push(event),
-                None => return error(Next::NextLine, VimError::new(216, format!("No such group or event: {}", String::from_utf8_lossy(&src[at..])))),
+                None => return error(Next::Line, VimError::new(216, format!("No such group or event: {}", String::from_utf8_lossy(&src[at..])))),
             }
         }
     }
     at = skip_white(src, events_end);
     if at >= src.len() || src[at] == b'|' {
-        let next = if at < src.len() { Next::Column(at + 1) } else { Next::NextLine };
+        let next = if at < src.len() { Next::Column(at + 1) } else { Next::Line };
         if bang {
             for event in events {
                 rt.state.autocmds().remove(group, Some(event), None);
@@ -2197,7 +2197,7 @@ fn cmd_autocmd(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: 
         if !bang {
             list_autocmds(rt, host, Some(group), Some(&events));
         }
-        return outcome(Next::NextLine, Ok(()));
+        return outcome(Next::Line, Ok(()));
     }
     let sid = rt.current_sid();
     for event in events {
@@ -2212,7 +2212,7 @@ fn cmd_autocmd(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], header: 
             id: 0,
         });
     }
-    outcome(Next::NextLine, Ok(()))
+    outcome(Next::Line, Ok(()))
 }
 
 fn list_autocmds(rt: &mut Runtime, host: &mut dyn ScriptHost, group: Option<usize>, events: Option<&[usize]>) {
@@ -2298,7 +2298,7 @@ fn run_user_command(rt: &mut Runtime, host: &mut dyn ScriptHost, src: &[u8], hea
     } else {
         let mut argument = src[header.arg.min(src.len())..].to_vec();
         trim_trailing(&mut argument);
-        (argument, Next::NextLine)
+        (argument, Next::Line)
     };
     if !executing {
         return outcome(next, Ok(()));

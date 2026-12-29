@@ -434,7 +434,7 @@ mod tests {
         doc.apply_style_request(StyleModelRequest::new(
             doc.id(),
             doc.revision(),
-            StyleModelIntent::Configuration(ConfigurationStyleIntent::EditDefinition(
+            StyleModelIntent::Configuration(ConfigurationStyleIntent::edit_definition(
                 StyleDefinitionEdit::DeleteBlock(id.clone()),
             )),
         ))

@@ -1497,7 +1497,7 @@ fn regional_hard_lines(
 fn assign_literal_block_ids(
     previous: &FormattedDocument,
     previous_region_blocks: &[Block],
-    regional_blocks: &mut Vec<Block>,
+    regional_blocks: &mut [Block],
     old_formatted: &Range<usize>,
     new_formatted_end: usize,
     target_text: &FormattedTextTree,
@@ -1605,7 +1605,7 @@ fn assign_source_paragraph_block_ids(
     row_map: &RegionalRowMap,
     old_hard_lines: &Range<usize>,
     previous_region_blocks: &[Block],
-    regional_blocks: &mut Vec<Block>,
+    regional_blocks: &mut [Block],
     old_formatted: &Range<usize>,
     new_formatted_end: usize,
     next_projected_block_id: &mut u64,

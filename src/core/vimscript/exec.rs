@@ -756,7 +756,7 @@ impl Runtime {
             let frame = &mut self.frames[index];
             match next {
                 Next::Column(col) => frame.col = col,
-                Next::NextLine => {
+                Next::Line => {
                     frame.line += 1;
                     frame.col = 0;
                 }
@@ -1029,7 +1029,7 @@ impl Runtime {
     }
 
     /// Pop the top frame normally, delivering a boundary frame's value.
-    pub(crate) fn pop_frame(&mut self, mut host: Option<&mut dyn ScriptHost>) {
+    pub(crate) fn pop_frame(&mut self, mut host: Option<&mut (dyn ScriptHost + '_)>) {
         if let Some(host) = host.as_deref_mut() {
             self.run_defers(host);
         }
@@ -1247,10 +1247,7 @@ impl Runtime {
                         frame.finished = true;
                         let boundary = frame.boundary;
                         self.truncate_conds(index, 0);
-                        self.pop_frame(
-                            host.as_mut()
-                                .map(|host| -> &mut dyn ScriptHost { &mut **host }),
-                        );
+                        self.pop_frame(host.as_deref_mut());
                         if boundary {
                             return Ok(());
                         }
@@ -1273,10 +1270,7 @@ impl Runtime {
                         return Ok(());
                     }
                     let boundary = frame.boundary;
-                    self.pop_frame(
-                        host.as_mut()
-                            .map(|host| -> &mut dyn ScriptHost { &mut **host }),
-                    );
+                    self.pop_frame(host.as_deref_mut());
                     if boundary {
                         return Ok(());
                     }
@@ -2463,7 +2457,7 @@ pub(crate) enum Unwind {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Next {
     Column(usize),
-    NextLine,
+    Line,
     Position(usize, usize),
 }
 

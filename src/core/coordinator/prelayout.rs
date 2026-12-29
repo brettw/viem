@@ -180,9 +180,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             let mut remaining = band.clone();
             while let Some(line) = layout.first_uncached_regional_line(remaining.clone(), *forward)
             {
-                let Some(range) = projection.presentation_line_range(line) else {
-                    return None;
-                };
+                let range = projection.presentation_line_range(line)?;
                 if range.len() > crate::layout::MAX_LONG_LINE_LAYOUT_SLICE_BYTES {
                     if layout.regional_cache_retains_document()
                         && projection.table_at(range.start).is_none()

@@ -11,7 +11,7 @@ struct Request {
 }
 enum Work {
     Request(Arc<Request>),
-    Result { core: ViemCoreHandle, view: ViewId, candidate: LayoutJobCandidate },
+    Result { core: ViemCoreHandle, view: ViewId, candidate: Box<LayoutJobCandidate> },
 }
 struct Registry { next: u64, entries: HashMap<u64, Work> }
 static WORK: OnceLock<Mutex<Registry>> = OnceLock::new();
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn viem_core_view_install_table_refinement(
             registry.entries.remove(&id).expect("validated result")
         };
         let Work::Result { candidate, .. } = work else { unreachable!() };
-        let installed = with_core_mut(core, |core| core.install_view_table_refinement(ViewId(view), candidate).map_err(core_status))?;
+        let installed = with_core_mut(core, |core| core.install_view_table_refinement(ViewId(view), *candidate).map_err(core_status))?;
         unsafe { out_installed.write(u8::from(installed)) };
         Ok(())
     })
@@ -128,7 +128,7 @@ pub unsafe extern "C" fn viem_layout_work_compute(
             Err(LayoutJobError::Cancelled) => return Ok(()),
             Err(error) => return Err(core_status(CoreError::LayoutJob(error))),
         };
-        let result = register(Work::Result { core: request.core, view: request.view, candidate })?;
+        let result = register(Work::Result { core: request.core, view: request.view, candidate: Box::new(candidate) })?;
         unsafe { out_result.write(result) };
         Ok(())
     })
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn viem_core_view_install_prelayout(
             registry.entries.remove(&id).expect("validated result")
         };
         let Work::Result { candidate, .. } = work else { unreachable!() };
-        let installed = with_core_mut(core, |core| core.install_view_prelayout(ViewId(view), direction > 0, candidate).map_err(core_status))?;
+        let installed = with_core_mut(core, |core| core.install_view_prelayout(ViewId(view), direction > 0, *candidate).map_err(core_status))?;
         unsafe { out_installed.write(u8::from(installed)) };
         Ok(())
     })

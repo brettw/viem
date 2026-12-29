@@ -479,11 +479,11 @@ fn complete_comment_with_trailing_text_does_not_report_an_unfinished_comment() {
 
 #[test]
 fn unfinished_inline_comment_error_survives_lost_styling_and_literal_closer_input() {
-    for original in [
-        "<!-- hello -->",
-        "before <!-- hello --> after",
-        "<span><!-- hello --></span>tail",
-        "<!-- previous -->\n\n<!-- hello -->",
+    for (original, standalone) in [
+        ("<!-- hello -->", true),
+        ("before <!-- hello --> after", false),
+        ("<span><!-- hello --></span>tail", false),
+        ("<!-- previous -->\n\n<!-- hello -->", true),
     ] {
         for restore in [false, true] {
             let mut document = Document::from_bytes(
@@ -509,9 +509,7 @@ fn unfinished_inline_comment_error_survives_lost_styling_and_literal_closer_inpu
                 style: "Comment".into(),
             });
             // A standalone HTML comment accepts its closer literally and is complete again.
-            if restore && original == "<!-- hello -->" {
-                assert!(result.unwrap().is_no_op());
-            } else if restore && original.starts_with("<!-- previous") {
+            if restore && standalone {
                 assert!(result.unwrap().is_no_op());
             } else {
                 assert!(

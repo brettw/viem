@@ -7982,7 +7982,7 @@ fn fit_inline_images(
             (None, Some(height)) => (intrinsic_width * (height / intrinsic_height), height),
             (None, None) => (intrinsic_width, intrinsic_height),
         };
-        let ratio = (max_width.max(1.).min(1024.) / width)
+        let ratio = (max_width.clamp(1., 1024.) / width)
             .min(1024. / height)
             .min(1.);
         let horizontal = width * ratio / intrinsic_width;
@@ -8543,7 +8543,7 @@ impl BlockDecorationPlan {
             if style.language_label.is_some()
                 || style.background.is_some()
                 || style.alert.is_some()
-                || border.iter().any(|weight| !(*weight <= 0.))
+                || !border.iter().all(|weight| *weight <= 0.)
             {
                 painting.push((index, left, right));
             }
@@ -8664,9 +8664,6 @@ fn decorate_block_row_with(
                     width,
                     height: (16.0 * scale).min((inner_rect.height - inset_y).max(0.0)),
                 };
-                let mut label_paint = ResolvedTextPaint::default();
-                label_paint.foreground = style.foreground;
-                label_paint.foreground_is_default = style.foreground_is_default;
                 row.decorations.push(PositionedDecoration {
                     kind: DecorationKind::CodeLanguage {
                         picker_disabled: style.language_picker_disabled,
@@ -8678,7 +8675,11 @@ fn decorate_block_row_with(
                     typographic_bounds: bounds,
                     ink_bounds: bounds,
                     render_run: None,
-                    paint: label_paint,
+                    paint: ResolvedTextPaint {
+                        foreground: style.foreground,
+                        foreground_is_default: style.foreground_is_default,
+                        ..Default::default()
+                    },
                     font_size: 11.0 * scale,
                     baseline: 0.,
                 });
@@ -8814,7 +8815,7 @@ fn push_collapsed_divider(
     }
     for (index, (width, color)) in divider.rules.iter().enumerate() {
         let weight = (width * plan.scale).min(height * 0.5);
-        if !(weight > 0.) {
+        if weight.is_nan() || weight <= 0. {
             continue;
         }
         paint.foreground = color.unwrap_or(paragraph.block_box.foreground);

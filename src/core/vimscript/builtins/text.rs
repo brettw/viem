@@ -723,19 +723,16 @@ fn convert_blob_bytes(bytes: &[u8], encoding: &str, to_blob: bool) -> EvalResult
             })
             .collect())
     } else {
-        if !bytes.len().is_multiple_of(2) {
+        let (pairs, remainder) = bytes.as_chunks::<2>();
+        if !remainder.is_empty() {
             return Err(invalid());
         }
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| {
-                if little_endian {
-                    u16::from_le_bytes([pair[0], pair[1]])
-                } else {
-                    u16::from_be_bytes([pair[0], pair[1]])
-                }
-            })
-            .collect();
+        let decode = if little_endian {
+            u16::from_le_bytes
+        } else {
+            u16::from_be_bytes
+        };
+        let units: Vec<_> = pairs.iter().copied().map(decode).collect();
         if ucs2 && units.iter().any(|unit| (0xd800..=0xdfff).contains(unit)) {
             return Err(invalid());
         }

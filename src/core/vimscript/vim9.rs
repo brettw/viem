@@ -19,7 +19,7 @@ pub struct Signature {
 
 fn outcome(result: EvalResult<()>) -> CommandOutcome {
     CommandOutcome {
-        next: Next::NextLine,
+        next: Next::Line,
         result,
     }
 }
@@ -132,6 +132,8 @@ pub(crate) fn string_index(
 ) -> EvalResult<Value> {
     // Vim9 indexes characters together with their composing marks. Invalid
     // UTF-8 bytes retain one index each, without replacement decoding.
+    static MARKS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{M}$").unwrap());
     let bytes = text.as_bytes();
     let mut offsets = vec![];
     let mut at = 0;
@@ -146,12 +148,7 @@ pub(crate) fn string_index(
         let character = bytes
             .get(at..at + width)
             .and_then(|s| std::str::from_utf8(s).ok());
-        static MARKS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let composing = character.is_some_and(|s| {
-            MARKS
-                .get_or_init(|| regex::Regex::new(r"^\p{M}$").unwrap())
-                .is_match(s)
-        });
+        let composing = character.is_some_and(|s| MARKS.is_match(s));
         if offsets.is_empty() || !composing {
             offsets.push(at);
         }
@@ -467,7 +464,7 @@ pub(crate) fn execute(
                 .windows(3)
                 .position(|s| s == b"=<<")
                 .and_then(|at| super::let_cmd::heredoc(rt, raw, at + 3).ok())
-                .map_or(Next::NextLine, |(_, end, _, _)| Next::Position(end + 1, 0));
+                .map_or(Next::Line, |(_, end, _, _)| Next::Position(end + 1, 0));
             CommandOutcome {
                 next,
                 result: Ok(()),
@@ -861,7 +858,7 @@ fn expression_statement(
     let next = if src.get(end) == Some(&b'|') {
         Next::Column(end + 1)
     } else {
-        Next::NextLine
+        Next::Line
     };
     CommandOutcome {
         next,
@@ -885,7 +882,7 @@ fn declare(
     if src.get(at) == Some(&b'[') {
         return declare_many(rt, host, src, at, kind);
     }
-    let mut next = Next::NextLine;
+    let mut next = Next::Line;
     let result = (|| {
         let name = binding_name(src, &mut at, kind, rt.current_scope().is_some())?;
         let name = name.as_slice();

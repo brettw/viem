@@ -16,7 +16,7 @@ fn core_from(document: Document) -> Core<MockTextMeasurementProvider> {
     Core::new(document)
 }
 
-fn write_range(document: &Document, start: usize, end: usize) -> viem_core::command::ex_execute::ResolvedExRange {
+fn write_range(document: &Document, start: usize, end: usize) -> Box<viem_core::command::ex_execute::ResolvedExRange> {
     use viem_core::command::{ex::parse_ex, ex_execute::{prepare_ex, ExExecutionContext, ExExecutionState}};
     let plan = prepare_ex(document, &ExExecutionState::default(), &ExExecutionContext::default(),
         &parse_ex(&format!(":{},{}write copy", start + 1, end + 1)).unwrap(), &()).unwrap();

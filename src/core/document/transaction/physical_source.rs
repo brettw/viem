@@ -380,6 +380,7 @@ impl Document {
                 shift += patch.replacement.len() as i128 - patch.range.len() as i128;
             }
             if let PreparedPublication::State(state) = &mut prepared.publication {
+                let state = std::sync::Arc::make_mut(state);
                 state
                     .projection
                     .install_relocated_text_storage(self.projection(), &formatted)
@@ -480,7 +481,7 @@ impl Document {
             relocated.push((at..at + item.len(), *new_at));
         }
         if let PreparedPublication::State(state) = &mut prepared.publication {
-            state
+            std::sync::Arc::make_mut(state)
                 .projection
                 .install_relocated_text_storage(self.projection(), &relocated)
                 .map_err(DocumentError::FormattedTextStorage)?;
@@ -660,7 +661,7 @@ impl Document {
             map,
             None,
             next_id,
-            PreparedPublication::State(candidate),
+            PreparedPublication::State(candidate.into()),
         ))
     }
 }
