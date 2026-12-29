@@ -274,10 +274,12 @@ final class EVBlockExitTests: XCTestCase {
             XCTAssertGreaterThan(try caretRect(surface).minX, try proseX(surface),
                 "Option-Return creates a paragraph that still belongs to the list item")
             XCTAssertEqual(try session.layoutExport().decorations.count, 1)
+            XCTAssertEqual(String(decoding: try backend.serializedSource(typeName: EVDocument.markdownType), as: UTF8.self),
+                "Before\n\n- Item\n\n  <span></span>")
             surface.editorView.insertText("Continuation", replacementRange: NSRange(location: NSNotFound, length: 0))
             XCTAssertEqual(try backend.formattedText(), "Before\nItem\nContinuation")
             XCTAssertEqual(String(decoding: try backend.serializedSource(typeName: EVDocument.markdownType), as: UTF8.self),
-                "Before\n\n- Item\n\n  Continuation<span></span>")
+                "Before\n\n- Item\n\n  Continuation")
             XCTAssertEqual(try session.layoutExport().decorations.count, 1)
             try assertHistory(backend, surface, original: source)
         }
