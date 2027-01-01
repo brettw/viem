@@ -193,12 +193,10 @@ impl Document {
         let edits = {
             // Cell refinement needs the same contiguous text as source matching.
             // Keep each scan only until both checks have finished.
-            let old_text = old_local.scan_text();
-            let new_text = regional.scan_text();
-            let old = (&old_local, old_text.as_ref());
-            let new = (&regional, new_text.as_ref());
-            let edits = source_backed_edits_from_scans(old, new, patches);
-            cell_local_edits(old, new, &edits).unwrap_or(edits)
+            let old = old_local.scan_text();
+            let new = regional.scan_text();
+            let edits = source_backed_edits_from_scans(&old, &new, patches);
+            cell_local_edits(&old, &new, &edits).unwrap_or(edits)
         };
         let edits = edits
             .into_iter()
@@ -731,8 +729,8 @@ fn inherit_table_owner_context(projection: &mut FormattedDocument, old: &[Block]
 /// its shape, confine each change to its own cell so that every cell keeps its
 /// identity and anchors, as the separators between them do.
 fn cell_local_edits(
-    (old, old_text): (&FormattedDocument, &str),
-    (new, new_text): (&FormattedDocument, &str),
+    old: &ProjectionScan<'_>,
+    new: &ProjectionScan<'_>,
     edits: &[TextEdit],
 ) -> Option<Vec<TextEdit>> {
     let cells = |projection: &FormattedDocument| {
@@ -749,7 +747,7 @@ fn cell_local_edits(
                 .collect::<Vec<_>>()
         })
     };
-    let (old_rows, new_rows) = (cells(old)?, cells(new)?);
+    let (old_rows, new_rows) = (cells(old.projection())?, cells(new.projection())?);
     if old_rows.len() != new_rows.len()
         || old_rows
             .iter()
@@ -784,7 +782,7 @@ fn cell_local_edits(
             );
             continue;
         }
-        let (before, after) = (&old_text[old_cell.clone()], &new_text[new_cell.clone()]);
+        let (before, after) = (&old[old_cell.clone()], &new[new_cell.clone()]);
         let prefix = before
             .char_indices()
             .zip(after.chars())
@@ -806,13 +804,13 @@ fn cell_local_edits(
     }
     // The cells changed only as these edits say, and everything between them
     // is identical, exactly when they reproduce the new table text.
-    let mut remaining = new_text;
+    let mut remaining: &str = new;
     let mut at = 0;
     for edit in &result {
         remaining = remaining
-            .strip_prefix(&old_text[at..edit.range.start])?
+            .strip_prefix(&old[at..edit.range.start])?
             .strip_prefix(&edit.replacement)?;
         at = edit.range.end;
     }
-    (remaining == &old_text[at..]).then_some(result)
+    (remaining == &old[at..]).then_some(result)
 }

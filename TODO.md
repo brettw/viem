@@ -6,10 +6,6 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 ## Formatted text
 
-- **Reuse temporary text scans during full reprojection and verification.**
-  Bind each scan to its originating projection so callers cannot pair text
-  with the wrong revision. Share the scan within one operation and keep it
-  out of snapshots and undo history.
 - **Limit text-object reads to the ranges they need.** Start with quotes on
   the current hard line and words near the cursor in
   [text_object.rs](src/core/command/text_object.rs). Reserve whole-document

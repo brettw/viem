@@ -51,6 +51,28 @@ struct MarkdownCodePresentation {
     spans: IntervalRangeStore<StyleSpan>,
 }
 
+/// Operation-local text and the exact projection that supplied it. Keeping
+/// the fields private prevents a caller from attaching another revision's
+/// text to the source map, even if both have the same length.
+pub(crate) struct ProjectionScan<'a> {
+    projection: &'a FormattedDocument,
+    text: std::borrow::Cow<'a, str>,
+}
+
+impl ProjectionScan<'_> {
+    pub(super) fn projection(&self) -> &FormattedDocument {
+        self.projection
+    }
+}
+
+impl std::ops::Deref for ProjectionScan<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
 /// Immutable formatted projection consumed by commands and layout.
 #[derive(Clone, Debug)]
 pub struct FormattedDocument {
@@ -504,10 +526,14 @@ impl FormattedDocument {
     }
 
     /// Borrow a contiguous tree buffer or make one temporary copy for a whole-text scan.
-    pub(crate) fn scan_text(&self) -> std::borrow::Cow<'_, str> {
-        match self.text.contiguous_str() {
+    pub(crate) fn scan_text(&self) -> ProjectionScan<'_> {
+        let text = match self.text.contiguous_str() {
             Some(text) => std::borrow::Cow::Borrowed(text),
             None => std::borrow::Cow::Owned(self.owned_text()),
+        };
+        ProjectionScan {
+            projection: self,
+            text,
         }
     }
 
@@ -627,8 +653,9 @@ impl FormattedDocument {
             let text = format!("{value:?}");
             text.chars().take(600).collect()
         }
-        let (left, right) = (self.text.flatten(), other.text.flatten());
-        if left != right {
+        if !self.same_text(other) {
+            // Only a mismatch needs contiguous text for the diagnostic.
+            let (left, right) = (self.scan_text(), other.scan_text());
             let at = left
                 .bytes()
                 .zip(right.bytes())

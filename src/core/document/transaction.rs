@@ -73,7 +73,7 @@ use super::formatted_text::{FormattedTextSpliceStats, LogicalGraphemeSnapshot};
 use super::line_endings::{detect, normalize, normalize_literal};
 use super::projection::{
     escape_markdown_insert, escape_markdown_insert_in_encoding, escape_markdown_prose_in_encoding,
-    project, project_band, splice_line_local_projection, SpliceError,
+    project, project_band, splice_line_local_projection, ProjectionScan, SpliceError,
 };
 use super::source_line_index::SourceHardLineSpliceStats;
 use super::transfer::{self, HardLineTransfer};
@@ -142,6 +142,35 @@ mod markdown_text_tests {
                 .unwrap();
             assert!(doc.projection().text_tree().content_eq(fresh.projection().text_tree()));
         }
+    }
+
+    #[test]
+    fn full_reprojection_copies_each_fragmented_projection_at_most_once() {
+        let body = "a".repeat(FORMATTED_TEXT_BUFFER_BYTES + 1);
+        let source = format!("**{body}**");
+        let mut doc =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
+        let (result, work) = measure_document_work(|| doc.set_view_format(Format::Code));
+        result.unwrap();
+        assert_eq!(doc.owned_text(), source);
+        assert!(
+            work.whole_text_copied_bytes() <= body.len() + source.len(),
+            "{work:?}"
+        );
+    }
+
+    #[test]
+    fn reprojection_diff_keeps_equal_length_revisions_distinct() {
+        let mut doc = Document::new("ab");
+        let original = doc.projection().clone();
+        doc.replace(0..1, "z").unwrap();
+        let before = original.scan_text();
+        let after = doc.projection().scan_text();
+        assert_eq!(
+            source_backed_edits_from_scans(&before, &after, &[]),
+            [TextEdit::new(0..1, "z")]
+        );
     }
 
     #[test]

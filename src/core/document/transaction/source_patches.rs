@@ -68,17 +68,12 @@ pub(super) fn source_backed_reprojection_edits_with_patches(
     after: &FormattedDocument,
     patches: &[SourcePatch],
 ) -> Vec<TextEdit> {
-    source_backed_edits_from_scans(
-        (before, &before.scan_text()),
-        (after, &after.scan_text()),
-        patches,
-    )
+    source_backed_edits_from_scans(&before.scan_text(), &after.scan_text(), patches)
 }
 
-/// The text paired with each projection is its complete, transient scan.
 pub(super) fn source_backed_edits_from_scans(
-    (before, before_text): (&FormattedDocument, &str),
-    (after, after_text): (&FormattedDocument, &str),
+    before: &ProjectionScan<'_>,
+    after: &ProjectionScan<'_>,
     patches: &[SourcePatch],
 ) -> Vec<TextEdit> {
     let mut deltas = Vec::with_capacity(patches.len() + 1);
@@ -115,22 +110,24 @@ pub(super) fn source_backed_edits_from_scans(
         if old_start != offset || new_start != new_offset {
             edits.push(TextEdit::new(
                 old_start..offset,
-                &after_text[new_start..new_offset],
+                &after[new_start..new_offset],
             ));
         }
         old_start = offset + item.len();
         new_start = new_offset + item.len();
     };
-    if before.has_monotonic_grapheme_provenance() && after.has_monotonic_grapheme_provenance() {
+    if before.projection().has_monotonic_grapheme_provenance()
+        && after.projection().has_monotonic_grapheme_provenance()
+    {
         // Both adapters retain source order: merge the two frontiers directly.
         // Reordered or genuinely relational projections use exact-key lookup.
         let mut target = after
-            .source_grapheme_ranges(after_text)
+            .source_grapheme_ranges()
             .filter_map(|(at, item, source)| {
                 source.map(|source| ((source.start, source.end), at, item))
             })
             .peekable();
-        for (at, item, source) in before.source_grapheme_ranges(before_text) {
+        for (at, item, source) in before.source_grapheme_ranges() {
             let Some(key) = source.and_then(&rebase) else {
                 continue;
             };
@@ -144,12 +141,12 @@ pub(super) fn source_backed_edits_from_scans(
         }
     } else {
         let mut new_items = std::collections::HashMap::new();
-        for (offset, item, source) in after.source_grapheme_ranges(after_text) {
+        for (offset, item, source) in after.source_grapheme_ranges() {
             if let Some(source) = source {
                 new_items.insert((source.start, source.end), (offset, item));
             }
         }
-        for (offset, item, source) in before.source_grapheme_ranges(before_text) {
+        for (offset, item, source) in before.source_grapheme_ranges() {
             let Some(key) = source.and_then(&rebase) else {
                 continue;
             };
@@ -158,11 +155,8 @@ pub(super) fn source_backed_edits_from_scans(
             }
         }
     }
-    if old_start != before.text_len() || new_start != after.text_len() {
-        edits.push(TextEdit::new(
-            old_start..before.text_len(),
-            &after_text[new_start..],
-        ));
+    if old_start != before.len() || new_start != after.len() {
+        edits.push(TextEdit::new(old_start..before.len(), &after[new_start..]));
     }
     edits
 }

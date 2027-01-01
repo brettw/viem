@@ -1447,28 +1447,28 @@ impl FormattedDocument {
         });
         Ok(result)
     }
+}
 
+impl ProjectionScan<'_> {
     /// Batch counterpart of `source_range` for a complete reprojection diff.
     /// Adjacent graphemes share an ordered provenance frontier, avoiding four
     /// independent interval-tree queries and temporary vectors per item.
-    /// `text` is this projection's flat text, which the caller supplies so
-    /// that a transient copy can serve the diff without being retained.
-    pub(crate) fn source_grapheme_ranges<'a>(
-        &'a self,
-        text: &'a str,
-    ) -> impl Iterator<Item = (usize, &'a str, Option<Range<usize>>)> + 'a {
-        debug_assert_eq!(text.len(), self.text.byte_len());
+    pub(in crate::document) fn source_grapheme_ranges(
+        &self,
+    ) -> impl Iterator<Item = (usize, &str, Option<Range<usize>>)> + '_ {
+        let projection = self.projection;
+        let text = self.text.as_ref();
         // Stream the contributors twice, for their starts and their ends,
         // rather than materializing one record per scalar.
         let mut previous_end = None;
-        let ordered_ends = self.provenance.spans(&self.text).all(|span| {
+        let ordered_ends = projection.provenance.spans(&projection.text).all(|span| {
             let ordered = previous_end.is_none_or(|end| end <= span.formatted.end);
             previous_end = Some(span.formatted.end);
             ordered
         });
-        let has_spans = !self.provenance.is_empty();
-        let mut starts = self.provenance.spans(&self.text).peekable();
-        let mut ends = self.provenance.spans(&self.text).peekable();
+        let has_spans = !projection.provenance.is_empty();
+        let mut starts = projection.provenance.spans(&projection.text).peekable();
+        let mut ends = projection.provenance.spans(&projection.text).peekable();
         let mut ended: Option<ProvenanceSpan> = None;
         let mut boundary = move |at: usize| {
             while starts.next_if(|span| span.formatted.start < at).is_some() {}
@@ -1489,8 +1489,8 @@ impl FormattedDocument {
         // contributor, independently of side. Keep the touching contributors
         // as an ordered window and reuse a grapheme's end for the next start,
         // rather than querying the interval tree twice per grapheme.
-        let literal_streaming = self.literal_encoding.is_some() && ordered_ends && has_spans;
-        let mut upcoming = self.provenance.spans(&self.text).peekable();
+        let literal_streaming = projection.literal_encoding.is_some() && ordered_ends && has_spans;
+        let mut upcoming = projection.provenance.spans(&projection.text).peekable();
         let mut window = std::collections::VecDeque::<ProvenanceSpan>::new();
         let mut last_boundary: Option<(usize, Option<usize>)> = None;
         let mut literal_boundary = move |at: usize| -> Option<usize> {
@@ -1508,7 +1508,7 @@ impl FormattedDocument {
             let value = window
                 .iter()
                 .filter(|span| span.formatted.start <= at && at <= span.formatted.end)
-                .find_map(|span| self.literal_source_in_span(span, at));
+                .find_map(|span| projection.literal_source_in_span(span, at));
             last_boundary = Some((at, value));
             value
         };
@@ -1535,14 +1535,14 @@ impl FormattedDocument {
             Some((offset, &text[offset..at]))
         });
         graphemes.map(move |(offset, item)| {
-            let source = if self.literal_encoding.is_none() && ordered_ends && has_spans {
+            let source = if projection.literal_encoding.is_none() && ordered_ends && has_spans {
                 let (following, preceding) = boundary(offset);
                 let start = following
                     .or(preceding)
-                    .or_else(|| (offset == 0).then_some(self.source_content_start));
+                    .or_else(|| (offset == 0).then_some(projection.source_content_start));
                 let (following, preceding) = boundary(offset + item.len());
                 let end = preceding.or(following).or_else(|| {
-                    (offset + item.len() == text.len()).then_some(self.source_content_end)
+                    (offset + item.len() == text.len()).then_some(projection.source_content_end)
                 });
                 start
                     .zip(end)
@@ -1551,15 +1551,17 @@ impl FormattedDocument {
                 let range = literal_boundary(offset)
                     .zip(literal_boundary(offset + item.len()))
                     .and_then(|(start, end)| (start <= end).then_some(start..end));
-                debug_assert_eq!(range, self.source_range(offset..offset + item.len()));
+                debug_assert_eq!(range, projection.source_range(offset..offset + item.len()));
                 range
             } else {
-                self.source_range(offset..offset + item.len())
+                projection.source_range(offset..offset + item.len())
             };
             (offset, item, source)
         })
     }
+}
 
+impl FormattedDocument {
     pub(crate) fn source_range(&self, range: Range<usize>) -> Option<Range<usize>> {
         if range.start > range.end || range.end > self.text.byte_len() {
             return None;

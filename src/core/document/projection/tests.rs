@@ -54,16 +54,37 @@ fn scan_text_borrows_contiguous_leaves_and_copies_fragmented_text_per_scan() {
 
     let mut text = "é".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES / 2 + 1);
     let mut projection = plain(text.clone(), Revision(0));
-    assert!(matches!(projection.scan_text(), Cow::Borrowed(s) if s == text));
+    assert!(matches!(projection.scan_text().text, Cow::Borrowed(s) if s == text));
 
     projection.text = projection.text.splice(2..4, "ø").unwrap();
     text.replace_range(2..4, "ø");
     let ((), work) = crate::document::measure_document_work(|| {
         for _ in 0..2 {
-            assert_eq!(projection.scan_text(), text);
+            assert_eq!(&*projection.scan_text(), text);
         }
     });
     assert_eq!(work.whole_text_copied_bytes(), 2 * text.len());
+}
+
+#[test]
+fn shadow_verification_compares_equal_text_without_copying_it() {
+    let body = "x".repeat(crate::document::FORMATTED_TEXT_BUFFER_BYTES + 1);
+    let regional = plain(body.clone(), Revision(1));
+    let complete = plain(body, Revision(1));
+    let (difference, work) =
+        crate::document::measure_document_work(|| regional.semantic_difference(&complete));
+    assert_eq!(difference, None);
+    assert_eq!(work.whole_text_copied_bytes(), 0);
+}
+
+#[test]
+fn shadow_verification_reports_the_first_differing_byte_inside_a_scalar() {
+    let left = plain("aé".into(), Revision(1));
+    let right = plain("aê".into(), Revision(1));
+    assert_eq!(
+        left.semantic_difference(&right).as_deref(),
+        Some(r#"text differs at byte 2: regional "aé", complete "aê""#)
+    );
 }
 
 #[test]
@@ -230,7 +251,7 @@ fn literal_grapheme_ranges_stream_long_latin1_and_utf16_lines() {
         let projection = project_plain(&normalized, Revision(1), decoded.bom_len, bytes.len());
         let mut source = 0;
         let mut graphemes = 0;
-        for (_, item, range) in projection.source_grapheme_ranges(&projection.owned_text()) {
+        for (_, item, range) in projection.scan_text().source_grapheme_ranges() {
             let width = encoding.encoded_text_len(item);
             assert_eq!(
                 range,
@@ -681,7 +702,8 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
             .collect::<Vec<_>>();
         assert_eq!(
             projection
-                .source_grapheme_ranges(&text)
+                .scan_text()
+                .source_grapheme_ranges()
                 .collect::<Vec<_>>(),
             expected,
             "{format:?}"
@@ -719,7 +741,8 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
             .collect::<Vec<_>>();
         assert_eq!(
             projection
-                .source_grapheme_ranges(&text)
+                .scan_text()
+                .source_grapheme_ranges()
                 .collect::<Vec<_>>(),
             expected
         );
