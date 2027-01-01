@@ -38,12 +38,14 @@ fn whole_range_copies_include_snapshot_slices_and_appends_only_once() {
             assert_eq!(output, text.repeat(2));
         });
         assert_eq!(inner.formatted_full_range_copied_bytes, 3 * len);
+        assert_eq!(inner.formatted_partial_range_copied_bytes, 0);
         assert_eq!(tree.slice(0..len - 3).unwrap(), &text[..len - 3]);
         assert_eq!(lines.slice_utf8(1..len).unwrap(), &text[1..]);
         assert!(tree.slice(0..len + 1).is_err());
         assert!(tree.slice(0..len - 1).is_err());
     });
     assert_eq!(work.formatted_full_range_copied_bytes, 4 * len);
+    assert_eq!(work.formatted_partial_range_copied_bytes, (len - 3) + (len - 1));
     assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
     assert_eq!(work.whole_text_copied_bytes(), 4 * len);
 }

@@ -103,7 +103,7 @@ impl Encoding {
         if let Some(encoding) = detected_bom(bytes) {
             return encoding.decode(bytes);
         }
-        record_decode(bytes.len());
+        record_decode(bytes.len(), false);
         match std::str::from_utf8(bytes) {
             Ok(valid) => Ok(decode_known_valid_utf8(valid)),
             Err(_) => Ok(decode_latin1(bytes)),
@@ -111,7 +111,7 @@ impl Encoding {
     }
 
     pub(crate) fn decode(self, bytes: &[u8]) -> Result<DecodedText, DocumentError> {
-        record_decode(bytes.len());
+        record_decode(bytes.len(), false);
         match self {
             Self::Utf8 => decode_utf8(bytes, true),
             Self::Latin1 => Ok(decode_latin1(bytes)),
@@ -129,7 +129,7 @@ impl Encoding {
         bytes: &[u8],
         source_origin: usize,
     ) -> Result<DecodedText, DocumentError> {
-        record_decode(bytes.len());
+        record_decode(bytes.len(), true);
         let mut decoded = match self {
             Self::Utf8 => decode_utf8(bytes, false)?,
             Self::Latin1 => decode_latin1(bytes),
@@ -186,10 +186,13 @@ impl Encoding {
     }
 }
 
-fn record_decode(bytes: usize) {
+fn record_decode(bytes: usize, regional: bool) {
     super::work_statistics::record(|stats| {
         stats.source_decode_calls += 1;
         stats.source_decoded_bytes += bytes;
+        if regional {
+            stats.source_region_decoded_bytes += bytes;
+        }
     });
 }
 

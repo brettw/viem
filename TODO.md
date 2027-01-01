@@ -2,16 +2,6 @@
 
 As you complete items, remove them from this file (don’t keep them marked “done” or similar). This file lists only TODO items.
 
-# Code quality follow-ups
-
-## Formatted text
-
-- **Measure cumulative work on partial ranges.** Extend
-  [work_statistics.rs](src/core/document/work_statistics.rs) and locality
-  tests to cover partial text copies, repeated tree traversal and source
-  decoding. Include batches of edits to a single Markdown reference
-  definition, where repeated suffix reads can escape whole-text counters.
-
 # Potential code quality areas
 
 Not started. These are the remaining critical components from the original

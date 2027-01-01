@@ -22,6 +22,10 @@ pub const FORMATTED_TEXT_LEAF_BYTES: usize = 4 * 1024;
 /// Separate backing chunks cap storage pinned by a surviving sliced leaf.
 pub(crate) const FORMATTED_TEXT_BUFFER_BYTES: usize = 64 * 1024;
 
+fn ascii_grapheme_boundary(left: char, right: char) -> Option<bool> {
+    (left.is_ascii() && right.is_ascii()).then_some((left, right) != ('\r', '\n'))
+}
+
 fn is_regional_indicator(ch: char) -> bool {
     matches!(ch, '\u{1f1e6}'..='\u{1f1ff}')
 }
@@ -291,9 +295,9 @@ impl<'a> GraphemeScan<'a> {
         if self.leaf.is_empty() || self.at == edge {
             let root = self.tree.root.as_ref().expect("nonempty traversal");
             let (leaf, start) = if forward {
-                leaf_at_or_after(root, self.at, 0)
+                leaf_at_or_after(root, self.at)
             } else {
-                leaf_before_or_at(root, self.at, 0)
+                leaf_before_or_at(root, self.at)
             };
             self.leaf = leaf.text();
             self.start = start;
@@ -314,8 +318,8 @@ impl<'a> GraphemeScan<'a> {
         let previous = self.indicator_break.take();
         let boundary = if let (true, Some(previous)) = (pair, previous) {
             !previous
-        } else if left.is_ascii() && right.is_ascii() {
-            (left, right) != ('\r', '\n')
+        } else if let Some(boundary) = ascii_grapheme_boundary(left, right) {
+            boundary
         } else if self.at == self.start + self.leaf.len() {
             // Reverse traversal just entered the preceding leaf.
             self.tree.is_grapheme_boundary(self.at)?
@@ -457,14 +461,12 @@ pub(crate) struct FormattedTextSpliceStats {
     pub(crate) original_bytes_recounted: usize,
 }
 
-/// Test-only witness for bounded regional reads. Production queries use the
-/// same traversal without retaining counters.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct FormattedTextReadStats {
-    pub(crate) nodes_visited: usize,
-    pub(crate) leaves_visited: usize,
-    pub(crate) bytes_copied: usize,
+/// Accumulate locally so a walk updates the thread's counters only once.
+#[derive(Default)]
+struct FormattedTextReadStats {
+    nodes_visited: usize,
+    leaves_visited: usize,
+    bytes_visited: usize,
 }
 
 impl FormattedTextTree {
@@ -635,13 +637,15 @@ impl FormattedTextTree {
     fn append_validated_range(&self, range: &Range<usize>, output: &mut String) {
         if range.start == 0 && range.end == self.byte_len() {
             self.record_full_range_copy();
-        }
-        if let Some(root) = &self.root {
-            visit_range(root, 0, range, &mut |chunk| {
-                output.push_str(chunk);
-                true
+        } else {
+            super::work_statistics::record(|stats| {
+                stats.formatted_partial_range_copied_bytes += range.len();
             });
         }
+        self.visit_validated_range(range, |chunk| {
+            output.push_str(chunk);
+            true
+        });
     }
 
     /// Equivalent to trimming the slice and testing for emptiness, stopping
@@ -654,27 +658,28 @@ impl FormattedTextTree {
     pub(crate) fn all_chunks(
         &self,
         range: &Range<usize>,
-        mut test: impl FnMut(&str) -> bool,
+        test: impl FnMut(&str) -> bool,
     ) -> Result<bool, FormattedTextError> {
         self.validate_range(range, false)?;
-        Ok(self
-            .root
-            .as_ref()
-            .is_none_or(|root| visit_range(root, 0, range, &mut test)))
+        Ok(self.visit_validated_range(range, test))
     }
 
-    #[cfg(test)]
-    pub(crate) fn slice_with_stats(
+    fn visit_validated_range(
         &self,
-        range: Range<usize>,
-    ) -> Result<(String, FormattedTextReadStats), FormattedTextError> {
-        self.validate_range(&range, false)?;
-        let mut output = String::with_capacity(range.len());
-        let mut stats = FormattedTextReadStats::default();
-        if let Some(root) = &self.root {
-            append_range_with_stats(root, 0, &range, &mut output, &mut stats);
-        }
-        Ok((output, stats))
+        range: &Range<usize>,
+        mut visit: impl FnMut(&str) -> bool,
+    ) -> bool {
+        let Some(root) = &self.root else {
+            return true;
+        };
+        let mut read = FormattedTextReadStats::default();
+        let complete = visit_range(root, 0, range, &mut visit, &mut read);
+        super::work_statistics::record(|stats| {
+            stats.formatted_range_nodes_visited += read.nodes_visited;
+            stats.formatted_range_leaves_visited += read.leaves_visited;
+            stats.formatted_range_bytes_visited += read.bytes_visited;
+        });
+        complete
     }
 
     /// Map a UTF-8 scalar boundary to its UTF-16 code-unit boundary. Tree
@@ -869,11 +874,11 @@ impl FormattedTextTree {
         };
         let (leaf, start) = match side {
             LeafBoundarySide::Following if offset < self.byte_len() => {
-                leaf_at_or_after(root, offset, 0)
+                leaf_at_or_after(root, offset)
             }
-            LeafBoundarySide::Preceding if offset > 0 => leaf_before_or_at(root, offset, 0),
-            LeafBoundarySide::Following => leaf_before_or_at(root, offset, 0),
-            LeafBoundarySide::Preceding => leaf_at_or_after(root, offset, 0),
+            LeafBoundarySide::Preceding if offset > 0 => leaf_before_or_at(root, offset),
+            LeafBoundarySide::Following => leaf_before_or_at(root, offset),
+            LeafBoundarySide::Preceding => leaf_at_or_after(root, offset),
         };
         Ok(Some(FormattedLeafLocation {
             id: leaf.id,
@@ -922,7 +927,7 @@ impl FormattedTextTree {
             return Ok(true);
         }
         let root = self.root.as_ref().expect("non-edge offset has a root");
-        let (leaf, start) = leaf_at_or_after(root, offset, 0);
+        let (leaf, start) = leaf_at_or_after(root, offset);
         Ok(leaf.text().is_char_boundary(offset - start))
     }
 
@@ -932,7 +937,7 @@ impl FormattedTextTree {
         if offset >= self.byte_len() {
             return &[];
         }
-        let (leaf, start) = leaf_at_or_after(self.root.as_ref().unwrap(), offset, 0);
+        let (leaf, start) = leaf_at_or_after(self.root.as_ref().unwrap(), offset);
         &leaf.text().as_bytes()[offset - start..]
     }
 
@@ -1031,7 +1036,7 @@ impl FormattedTextTree {
         if offset == 0 || offset > self.byte_len() {
             return &[];
         }
-        let (leaf, start) = leaf_before_or_at(self.root.as_ref().unwrap(), offset, 0);
+        let (leaf, start) = leaf_before_or_at(self.root.as_ref().unwrap(), offset);
         &leaf.text().as_bytes()[..offset - start]
     }
 
@@ -1077,13 +1082,23 @@ impl FormattedTextTree {
         if offset == 0 || offset == self.byte_len() {
             return Ok(true);
         }
-        if !self.is_char_boundary(offset)? {
+        let root = self.root.as_ref().expect("interior offset has a root");
+        let (leaf, chunk_start) = leaf_at_or_after(root, offset);
+        let chunk = leaf.text();
+        if !chunk.is_char_boundary(offset - chunk_start) {
             return Ok(false);
         }
-
-        let root = self.root.as_ref().expect("interior offset has a root");
-        let (leaf, chunk_start) = leaf_at_or_after(root, offset, 0);
-        self.boundary_in_leaf(offset, leaf.text(), chunk_start)
+        // A batch of small edits can leave a leaf boundary at every edit.
+        // Resolve adjacent ASCII bytes without copying a window across them.
+        if offset == chunk_start && chunk.as_bytes()[0].is_ascii() {
+            let (previous, _) = leaf_before_or_at(root, offset);
+            let left = previous.text().chars().next_back().unwrap();
+            let right = char::from(chunk.as_bytes()[0]);
+            if let Some(boundary) = ascii_grapheme_boundary(left, right) {
+                return Ok(boundary);
+            }
+        }
+        self.boundary_in_leaf(offset, chunk, chunk_start)
     }
 
     fn boundary_in_leaf(
@@ -1103,7 +1118,7 @@ impl FormattedTextTree {
                     if !chunk[offset - chunk_start..].starts_with(is_regional_indicator) {
                         break;
                     }
-                    let (previous, start) = leaf_before_or_at(self.root.as_ref().unwrap(), end, 0);
+                    let (previous, start) = leaf_before_or_at(self.root.as_ref().unwrap(), end);
                     super::work_statistics::record(|stats| {
                         stats.command_grapheme_scan_bytes += end - start;
                     });
@@ -1690,7 +1705,9 @@ fn visit_range(
     start: usize,
     range: &Range<usize>,
     visit: &mut impl FnMut(&str) -> bool,
+    stats: &mut FormattedTextReadStats,
 ) -> bool {
+    stats.nodes_visited += 1;
     let end = start + node.aggregate().bytes;
     if range.end <= start || end <= range.start {
         return true;
@@ -1699,40 +1716,13 @@ fn visit_range(
         View::Leaf(leaf) => {
             let local_start = range.start.saturating_sub(start).min(leaf.byte_len());
             let local_end = range.end.saturating_sub(start).min(leaf.byte_len());
+            stats.leaves_visited += 1;
+            stats.bytes_visited += local_end - local_start;
             visit(&leaf.text()[local_start..local_end])
         }
         View::Branch(lhs, rhs) => {
-            visit_range(lhs, start, range, visit)
-                && visit_range(rhs, start + lhs.aggregate().bytes, range, visit)
-        }
-    }
-}
-
-#[cfg(test)]
-fn append_range_with_stats(
-    node: &Node,
-    start: usize,
-    range: &Range<usize>,
-    output: &mut String,
-    stats: &mut FormattedTextReadStats,
-) {
-    stats.nodes_visited = stats.nodes_visited.saturating_add(1);
-    let end = start + node.aggregate().bytes;
-    if range.end <= start || end <= range.start {
-        return;
-    }
-    match node.view() {
-        View::Leaf(leaf) => {
-            stats.leaves_visited = stats.leaves_visited.saturating_add(1);
-            let local_start = range.start.saturating_sub(start).min(leaf.byte_len());
-            let local_end = range.end.saturating_sub(start).min(leaf.byte_len());
-            let text = &leaf.text()[local_start..local_end];
-            stats.bytes_copied = stats.bytes_copied.saturating_add(text.len());
-            output.push_str(text);
-        }
-        View::Branch(lhs, rhs) => {
-            append_range_with_stats(lhs, start, range, output, stats);
-            append_range_with_stats(rhs, start + lhs.aggregate().bytes, range, output, stats);
+            visit_range(lhs, start, range, visit, stats)
+                && visit_range(rhs, start + lhs.aggregate().bytes, range, visit, stats)
         }
     }
 }
@@ -1920,32 +1910,33 @@ fn matching_edge_bytes(
     count
 }
 
-fn leaf_at_or_after(node: &Node, offset: usize, start: usize) -> (&Leaf, usize) {
-    match node.view() {
-        View::Leaf(leaf) => (leaf, start),
-        View::Branch(lhs, rhs) => {
-            let right_start = start + lhs.aggregate().bytes;
-            if offset < right_start {
-                leaf_at_or_after(lhs, offset, start)
-            } else {
-                leaf_at_or_after(rhs, offset, right_start)
+fn leaf_at_or_after(mut node: &Node, offset: usize) -> (&Leaf, usize) {
+    let mut start = 0;
+    let mut visited = 0;
+    loop {
+        visited += 1;
+        match node.view() {
+            View::Leaf(leaf) => {
+                super::work_statistics::record(|stats| {
+                    stats.formatted_lookup_nodes_visited += visited
+                });
+                return (leaf, start);
+            }
+            View::Branch(lhs, rhs) => {
+                let right_start = start + lhs.aggregate().bytes;
+                if offset < right_start {
+                    node = lhs;
+                } else {
+                    start = right_start;
+                    node = rhs;
+                }
             }
         }
     }
 }
 
-fn leaf_before_or_at(node: &Node, offset: usize, start: usize) -> (&Leaf, usize) {
-    match node.view() {
-        View::Leaf(leaf) => (leaf, start),
-        View::Branch(lhs, rhs) => {
-            let right_start = start + lhs.aggregate().bytes;
-            if offset <= right_start {
-                leaf_before_or_at(lhs, offset, start)
-            } else {
-                leaf_before_or_at(rhs, offset, right_start)
-            }
-        }
-    }
+fn leaf_before_or_at(node: &Node, offset: usize) -> (&Leaf, usize) {
+    leaf_at_or_after(node, offset.saturating_sub(1))
 }
 
 fn collect_leaf_info(node: &Node, start: usize, output: &mut Vec<FormattedLeafInfo>) {
@@ -2791,13 +2782,17 @@ mod tests {
         let text = "x\n".repeat(1_000_000);
         let tree = FormattedTextTree::try_from_text(text).unwrap();
         let range = 1_765_431..1_765_447;
-        let (slice, stats) = tree.slice_with_stats(range.clone()).unwrap();
+        let (slice, stats) =
+            crate::document::measure_document_work(|| tree.slice(range.clone()).unwrap());
 
         assert_eq!(slice, "\nx\nx\nx\nx\nx\nx\nx\nx");
-        assert_eq!(stats.bytes_copied, range.len());
-        assert!(stats.leaves_visited <= 2, "{stats:?}");
+        assert_eq!(stats.formatted_partial_range_copied_bytes, range.len());
         assert!(
-            stats.nodes_visited <= (tree.height() as usize * 4 + 4),
+            (1..=2).contains(&stats.formatted_range_leaves_visited),
+            "{stats:?}"
+        );
+        assert!(
+            stats.formatted_range_nodes_visited <= (tree.height() as usize * 4 + 4),
             "{stats:?}"
         );
     }

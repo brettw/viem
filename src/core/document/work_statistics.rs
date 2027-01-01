@@ -16,6 +16,9 @@ pub struct DocumentWorkStatistics {
     pub source_range_materialized_bytes: usize,
     pub source_decode_calls: usize,
     pub source_decoded_bytes: usize,
+    /// Subset of decoded input passed to the region decoder, including
+    /// replacement fragments and repeated reads of the same source bytes.
+    pub source_region_decoded_bytes: usize,
     pub html_tokenization_calls: usize,
     pub html_tokenized_bytes: usize,
     pub html_tree_tokenization_calls: usize,
@@ -49,6 +52,16 @@ pub struct DocumentWorkStatistics {
     /// Bytes copied by full-range slices and appends, including scratch trees.
     /// Explicit `flatten` calls are counted separately above.
     pub formatted_full_range_copied_bytes: usize,
+    /// Bytes copied by slices and appends shorter than their tree.
+    pub formatted_partial_range_copied_bytes: usize,
+    /// Nodes inspected by range walks, including branches pruned by bounds.
+    /// Point lookups for boundary validation are accounted for separately.
+    pub formatted_range_nodes_visited: usize,
+    /// Leaf fragments delivered to range visitors, including borrowed reads.
+    pub formatted_range_leaves_visited: usize,
+    pub formatted_range_bytes_visited: usize,
+    /// Root-to-leaf visits for byte lookups in either direction.
+    pub formatted_lookup_nodes_visited: usize,
     /// Whole range stores (blocks, styles, provenance and other records)
     /// copied into retained compatibility slices, and their record counts.
     pub compatibility_record_materializations: usize,
@@ -96,6 +109,7 @@ impl DocumentWorkStatistics {
             source_range_materialized_bytes,
             source_decode_calls,
             source_decoded_bytes,
+            source_region_decoded_bytes,
             html_tokenization_calls,
             html_tokenized_bytes,
             html_tree_tokenization_calls,
@@ -119,6 +133,11 @@ impl DocumentWorkStatistics {
             formatted_full_materialized_bytes,
             formatted_compatibility_materialized_bytes,
             formatted_full_range_copied_bytes,
+            formatted_partial_range_copied_bytes,
+            formatted_range_nodes_visited,
+            formatted_range_leaves_visited,
+            formatted_range_bytes_visited,
+            formatted_lookup_nodes_visited,
             compatibility_record_materializations,
             compatibility_records_materialized,
             clipboard_style_blocks_visited,
@@ -232,6 +251,75 @@ mod tests {
         assert_eq!(work.source_decode_calls, 1);
         assert_eq!(work.source_decoded_bytes, 2);
         record(|_| panic!("disabled instrumentation must not evaluate diagnostic work"));
+    }
+
+    #[test]
+    fn repeated_region_decodes_count_input_bytes_separately_from_full_decodes() {
+        use crate::document::Encoding;
+        let bytes = b"a\0b\0c\0";
+        let (_, outer) = measure_document_work(|| {
+            Encoding::Utf16Le.decode(bytes).unwrap();
+            let (_, inner) = measure_document_work(|| {
+                for _ in 0..3 {
+                    Encoding::Utf16Le.decode_region(&bytes[2..], 2).unwrap();
+                }
+            });
+            assert_eq!(inner.source_region_decoded_bytes, 12);
+        });
+        assert_eq!(outer.source_region_decoded_bytes, 12);
+        assert_eq!(outer.source_decoded_bytes, 18);
+        assert_eq!(outer.source_decode_calls, 4);
+    }
+
+    #[test]
+    fn partial_reads_accumulate_across_repeated_nested_walks() {
+        use crate::document::{FormattedTextTree, FORMATTED_TEXT_LEAF_BYTES};
+
+        let edge = FORMATTED_TEXT_LEAF_BYTES;
+        let tree = FormattedTextTree::try_from_text(format!("{}茶!", "a".repeat(edge))).unwrap();
+        let range = edge - 1..edge + 3;
+        let (_, outer) = measure_document_work(|| {
+            assert_eq!(tree.slice(range.clone()).unwrap(), "a茶");
+            let (_, inner) = measure_document_work(|| {
+                let mut out = String::new();
+                tree.append_to(range.clone(), &mut out).unwrap();
+                assert_eq!(out, "a茶");
+                // Stop in the first leaf. The rest of the requested range
+                // must not be charged to this borrowed read.
+                assert!(!tree.all_chunks(&range, |chunk| chunk != "a").unwrap());
+            });
+            assert_eq!(inner.formatted_partial_range_copied_bytes, 4);
+            assert_eq!(inner.formatted_range_bytes_visited, 5);
+            assert_eq!(inner.formatted_range_leaves_visited, 3);
+            assert_eq!(inner.formatted_range_nodes_visited, 5);
+            unobserved(|| tree.slice(range.clone()).unwrap());
+            assert!(tree.slice(edge..edge + 1).is_err());
+        });
+        assert_eq!(outer.formatted_partial_range_copied_bytes, 8);
+        assert_eq!(outer.formatted_range_bytes_visited, 9);
+        assert_eq!(outer.formatted_range_leaves_visited, 5);
+        assert_eq!(outer.formatted_range_nodes_visited, 8);
+        assert_eq!(outer.whole_text_copied_bytes(), 0);
+    }
+
+    #[test]
+    fn repeated_byte_lookups_count_both_paths_at_a_leaf_seam() {
+        use crate::document::{FormattedTextTree, FORMATTED_TEXT_LEAF_BYTES};
+
+        let edge = FORMATTED_TEXT_LEAF_BYTES;
+        let tree = FormattedTextTree::try_from_text(format!("{}z", "a".repeat(edge))).unwrap();
+        let (_, outer) = measure_document_work(|| {
+            for _ in 0..3 {
+                let (_, inner) = measure_document_work(|| {
+                    assert_eq!(tree.byte_chunk_at(edge), b"z");
+                    assert_eq!(tree.byte_chunk_before(edge).len(), edge);
+                });
+                assert_eq!(inner.formatted_lookup_nodes_visited, 4);
+            }
+        });
+        assert_eq!(outer.formatted_lookup_nodes_visited, 12);
+        assert_eq!(outer.formatted_range_nodes_visited, 0);
+        assert_eq!(outer.formatted_partial_range_copied_bytes, 0);
     }
 
     #[test]
