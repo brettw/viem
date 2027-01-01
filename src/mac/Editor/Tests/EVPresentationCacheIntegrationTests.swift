@@ -160,6 +160,20 @@ final class EVPresentationCacheIntegrationTests: XCTestCase {
         try assertFreshMatchesPresentation(surface, session: session)
     }
 
+    func testCompositionCaretFollowsJoinedFlagWithoutMovingMarkedSelection() throws {
+        let (backend, surface, session) = try fixture("\u{1F1E7}x")
+        surface.performInput { _ = try session.sendText("i") }
+        surface.editorView.setMarkedText("\u{1F1E6}", selectedRange: NSRange(location: 2, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        let overlay = try XCTUnwrap(surface.compositionOverlay)
+        XCTAssertEqual(overlay.selectedUTF8Range, 4 ..< 4)
+        XCTAssertEqual(surface.editorView.presentationCaretTarget.offset, 8)
+        let snapshot = try XCTUnwrap(surface.layoutSnapshot)
+        XCTAssertNotNil(surface.editorView.caretItemGeometry(snapshot).rect)
+        XCTAssertEqual(try backend.formattedText(), "\u{1F1E7}x")
+    }
+
     func testCompositionRefreshReusesSlicesAndUpdateAndCancellationInvalidateThem() throws {
         let (backend, surface, session) = try fixture("base  ")
         surface.performInput { _ = try session.sendText("A") }

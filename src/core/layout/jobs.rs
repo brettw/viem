@@ -652,11 +652,11 @@ fn validate_long_line_checkpoint(
     view: &ViewLayout,
     provider: LayoutProviderRequirements,
     hard_line: &Range<usize>,
-    checkpoint: &LongLineLayoutCheckpoint,
+    checkpoint: &mut LongLineLayoutCheckpoint,
 ) -> Result<(), LayoutJobError> {
     let valid = checkpoint.document_id() == document.id()
         && checkpoint.document_revision() == document.revision()
-        && checkpoint.configuration_generation() == view.configuration_generation()
+        && checkpoint.refresh_configuration(view)
         && checkpoint.measurement_environment_id() == provider.measurement_environment_id
         && checkpoint.metrics_generation() == provider.metrics_generation
         && checkpoint.hard_line_range() == *hard_line
@@ -1141,14 +1141,23 @@ fn capture_layout_input(
     } else {
         None
     };
-    let checkpoint = match &region {
+    let mut checkpoint = match &region {
         LayoutJobRegion::Viewport(viewport) => viewport.long_line_checkpoint().cloned(),
         LayoutJobRegion::HardLines(_) => None,
     };
-    if checkpoint.is_some() && (!view.wrap() || line_ranges.len() != 1) {
-        return Err(LayoutJobError::InvalidLongLineCheckpoint(
-            "a continuation requires one wrapped viewport hard line",
-        ));
+    if let Some(checkpoint) = &mut checkpoint {
+        if !view.wrap() || line_ranges.len() != 1 {
+            return Err(LayoutJobError::InvalidLongLineCheckpoint(
+                "a continuation requires one wrapped viewport hard line",
+            ));
+        }
+        validate_long_line_checkpoint(
+            document,
+            view,
+            provider_requirements,
+            &line_ranges[0],
+            checkpoint,
+        )?;
     }
     let has_table_line = line_ranges.iter().any(|line| {
         document
@@ -1230,15 +1239,6 @@ fn capture_layout_input(
         )
     } else if use_long_line_slice {
         let full_range = line_ranges[0].clone();
-        if let Some(checkpoint) = &checkpoint {
-            validate_long_line_checkpoint(
-                document,
-                view,
-                provider_requirements,
-                &full_range,
-                checkpoint,
-            )?;
-        }
         let work_start = checkpoint
             .as_ref()
             .map_or(full_range.start, LongLineLayoutCheckpoint::next_text_offset);
@@ -1919,7 +1919,7 @@ pub enum LayoutJobInstallRejection {
         expected: Option<LayoutJobId>,
         actual: LayoutJobId,
     },
-    HeightIndex(super::height_index::ViewHeightIndexError),
+    Layout(LayoutError),
 }
 
 /// Validate every dependency before performing the sole view mutation. Any
@@ -2032,17 +2032,17 @@ fn install_layout_job_impl(
     let layout_revision = match candidate.product {
         LayoutJobProduct::RegionalHardLines(region) if cache_only => view
             .cache_layout_job_region(region)
-            .map_err(LayoutJobInstallRejection::HeightIndex)?,
+            .map_err(LayoutJobInstallRejection::Layout)?,
         LayoutJobProduct::RegionalHardLines(region) => view
             .publish_layout_job_region(job_id, region)
-            .map_err(LayoutJobInstallRejection::HeightIndex)?,
+            .map_err(LayoutJobInstallRejection::Layout)?,
         LayoutJobProduct::PartialViewport(region) => view
             .publish_layout_job_viewport(
                 job_id,
                 region,
                 requested_viewport_top.expect("a viewport product has a viewport request"),
             )
-            .map_err(LayoutJobInstallRejection::HeightIndex)?,
+            .map_err(LayoutJobInstallRejection::Layout)?,
     };
     if !view
         .indent_index

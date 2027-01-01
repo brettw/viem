@@ -150,7 +150,7 @@ internal sealed unsafe partial class CoreView
         var request = new ViemLayoutCaretRequest(); request.identity = LayoutInfo().identity; request.text_offset = p.caret_utf8_start; request.affinity = p.cursor_affinity;
         var overlay = new ViemCompositionOverlayInfo();
         Check(viem_core_view_composition_overlay_info(Document.Handle, Id, &overlay), "Read composition caret");
-        if ((overlay.flags & VIEM_COMPOSITION_OVERLAY_ACTIVE) != 0) { request.text_offset = overlay.selected_end; request.affinity = VIEM_BOUNDARY_AFFINITY_DOWNSTREAM; }
+        if ((overlay.flags & VIEM_COMPOSITION_OVERLAY_ACTIVE) != 0) { request.text_offset = overlay.caret_offset; request.affinity = VIEM_BOUNDARY_AFFINITY_DOWNSTREAM; }
         return CaretGeometry(request);
     }
     private ViemLayoutCaretGeometry CaretGeometry(ViemLayoutCaretRequest request)

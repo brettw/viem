@@ -721,7 +721,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
     pub(crate) fn prepare_indent_composition(
         &mut self,
         base: Arc<FormattedDocument>,
-        tree: crate::document::FormattedTextTree,
+        text: crate::document::CompositionText,
         replaced: Range<usize>,
         marked: &str,
         inserted_style: ResolvedTextStyle,
@@ -730,7 +730,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
     ) -> Result<(), LayoutError> {
         let projection = Arc::new(IndentProjection::composition(
             base,
-            tree,
+            text,
             replaced,
             marked,
             inserted_style,

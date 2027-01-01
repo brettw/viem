@@ -398,7 +398,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             // is on screen and publish the refined extent.
             match view.layout.realign_snapshot_with_heights() {
                 Ok(_) => {}
-                Err(error) => view.layout.record_error(LayoutError::from(error)),
+                Err(error) => view.layout.record_error(error),
             }
         }
         Ok(installed)

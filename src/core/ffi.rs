@@ -2152,6 +2152,8 @@ pub struct ViemCompositionOverlayInfo {
     pub marked_end: u64,
     pub selected_start: u64,
     pub selected_end: u64,
+    /// Downstream caret for drawing when the selection ends inside a joined grapheme.
+    pub caret_offset: u64,
 }
 
 /// Scalar-aligned range read from one exact composition projection.
@@ -4839,6 +4841,7 @@ fn composition_overlay_info(
         marked_end: checked_export_count(marked.end)?,
         selected_start: checked_export_count(selected.start)?,
         selected_end: checked_export_count(selected.end)?,
+        caret_offset: checked_export_count(overlay.presentation_caret_offset())?,
     })
 }
 

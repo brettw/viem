@@ -1146,6 +1146,7 @@ internal unsafe struct ViemCompositionOverlayInfo
     public ulong @marked_end;
     public ulong @selected_start;
     public ulong @selected_end;
+    public ulong @caret_offset;
 }
 
 [StructLayout(LayoutKind.Sequential)]

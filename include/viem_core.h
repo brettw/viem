@@ -1950,6 +1950,8 @@ typedef struct ViemCompositionOverlayInfo {
   uint64_t marked_end;
   uint64_t selected_start;
   uint64_t selected_end;
+  /* Downstream display caret. A grapheme may join across the marked range. */
+  uint64_t caret_offset;
 } ViemCompositionOverlayInfo;
 
 

@@ -129,7 +129,8 @@ extension EVCoreViewSession {
               info.marked_start <= info.marked_end,
               info.selected_start <= info.selected_end,
               info.marked_end <= info.utf8_length,
-              info.selected_end <= info.utf8_length
+              info.selected_end <= info.caret_offset,
+              info.caret_offset <= info.utf8_length
         else {
             throw EVCoreFrontendError.core(
                 operation: "Validate composition overlay",

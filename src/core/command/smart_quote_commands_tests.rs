@@ -29,15 +29,15 @@ fn keys(commands: &mut CommandInterpreter, document: &mut Document, text: &str) 
 }
 
 fn layout_keys(commands: &mut CommandInterpreter, document: &mut Document, keys: &[Key]) {
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    let mut view = ViewLayout::new(500.0, 500.0);
+    engine.relayout(document, &mut view).unwrap();
+    let mut context = LayoutCommandContext::new(
+        view.snapshot().unwrap(),
+        true,
+        Viewport::new(0.0, 500.0).unwrap(),
+    );
     for key in keys {
-        let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
-        let mut view = ViewLayout::new(500.0, 500.0);
-        engine.relayout(document, &mut view).unwrap();
-        let mut context = LayoutCommandContext::new(
-            view.snapshot().unwrap(),
-            true,
-            Viewport::new(0.0, 500.0).unwrap(),
-        );
         let output = commands
             .handle_with_layout(document, InputEvent::Key(*key), &mut context)
             .unwrap();

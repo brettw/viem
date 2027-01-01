@@ -2959,14 +2959,17 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
               let snapshot = surface.layoutSnapshot,
               let utf8Offset = textInputUTF8Offset(forUTF16Location: range.location)
         else { return .zero }
+        let offset = UInt64(utf8Offset)
+        let overlay = surface.compositionOverlay?.info
+        let displayOffset = overlay.flatMap { $0.selected_end == offset ? $0.caret_offset : nil } ?? offset
         do {
             let geometry = try? session.caretGeometry(
-                offset: UInt64(utf8Offset),
+                offset: displayOffset,
                 affinity: UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM),
                 in: snapshot.info
             )
             let resolved = try geometry ?? session.caretGeometry(
-                offset: UInt64(utf8Offset),
+                offset: displayOffset,
                 affinity: UInt32(VIEM_BOUNDARY_AFFINITY_UPSTREAM),
                 in: snapshot.info
             )
@@ -4143,16 +4146,15 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         )
     }
 
-    /// The caret the core published, except while an input method owns the
-    /// caret: a composition overlay is not part of the core presentation, and
-    /// its selected end is an insertion boundary inside the marked text.
+    /// The composition caret can be past the marked selection when the
+    /// marked text and its neighbor form one grapheme.
     var presentationCaretTarget: EVCaretTarget {
         guard let surface else {
             return .boundary(offset: 0, affinity: UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM))
         }
         if let overlay = surface.compositionOverlay {
             return .boundary(
-                offset: overlay.info.selected_end,
+                offset: overlay.info.caret_offset,
                 affinity: UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM)
             )
         }

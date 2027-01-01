@@ -1,6 +1,9 @@
 use super::*;
 use crate::document::formatted_text::{Grapheme, GraphemeScan};
 
+mod composition;
+pub(crate) use composition::CompositionText;
+
 /// One authoritative formatted hard line. The range excludes its explicit
 /// hard-break item; ordinary U+000A content can therefore remain inside it.
 #[derive(Clone, Debug, Eq, PartialEq)]

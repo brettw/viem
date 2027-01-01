@@ -5024,9 +5024,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         {
             view.engine.prepare_indent_composition(
                 std::sync::Arc::new(self.document.projection().clone()),
-                overlay
-                    .layout_text_tree()
-                    .map_err(DocumentError::FormattedTextStorage)?,
+                overlay.layout_text().clone(),
                 overlay.replacement_range(),
                 overlay.marked_text(),
                 indent_marked_style.clone(),
@@ -5053,9 +5051,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             Err(LayoutComputationError::Layout(error)) => return Err(error.into()),
             Err(LayoutComputationError::Cancelled) => return Err(LayoutJobError::Cancelled.into()),
         };
-        composed_layout
-            .publish_layout_job_viewport(job_id, region, requested_top)
-            .map_err(LayoutError::from)?;
+        composed_layout.publish_layout_job_viewport(job_id, region, requested_top)?;
         viewport::restore_composition_viewport(
             &mut composed_layout,
             &overlay,
@@ -5064,7 +5060,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         if reveal_selection {
             viewport::reveal_layout_row_at(
                 &mut composed_layout,
-                overlay.selected_range_in_overlay().end,
+                overlay.presentation_caret_offset(),
                 BoundaryAffinity::Downstream,
             )?;
         }
@@ -5090,10 +5086,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             ..overlay
                 .overlay_offset_for_base_boundary(base_range.end, Association::AfterInsertion)
                 .ok_or(LayoutError::InvalidTextOffset(base_range.end))?;
-        let tree = overlay
-            .layout_text_tree()
-            .map_err(DocumentError::FormattedTextStorage)?;
-        let focus = overlay.selected_range_in_overlay().end;
+        let tree = &overlay.layout_text().tree;
+        let focus = overlay.presentation_caret_offset();
         let mut checkpoint = {
             let view = self
                 .views
@@ -5133,7 +5127,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .as_ref()
                 .map_or(full_range.start, LongLineLayoutCheckpoint::next_text_offset);
             let (work_end, capture) = crate::layout::capture_composition_range(
-                &tree,
+                tree,
                 work_start,
                 full_range.clone(),
                 &composed_layout,
@@ -5225,9 +5219,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             {
                 view.engine.prepare_indent_composition(
                     std::sync::Arc::new(self.document.projection().clone()),
-                    overlay
-                        .layout_text_tree()
-                        .map_err(DocumentError::FormattedTextStorage)?,
+                    overlay.layout_text().clone(),
                     overlay.replacement_range(),
                     overlay.marked_text(),
                     indent_marked_style.clone(),
@@ -5247,7 +5239,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 view.engine.layout_overflow_slice_cancellable(
                     self.document.id(),
                     self.document.revision(),
-                    &tree,
+                    tree,
                     &slice,
                     line_count,
                     following,
@@ -5279,9 +5271,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             let coverage = region.lines()[0].text_coverage();
             if coverage.start <= focus && focus <= coverage.end {
                 let top = composed_layout.viewport_top();
-                composed_layout
-                    .publish_layout_job_viewport(job_id, region, top)
-                    .map_err(LayoutError::from)?;
+                composed_layout.publish_layout_job_viewport(job_id, region, top)?;
                 viewport::restore_composition_viewport(
                     &mut composed_layout,
                     &overlay,
@@ -10038,6 +10028,7 @@ fn composition_layout_styles(
     let paint = resolved_composition_paint(&styles, replaced.start, old_text_len, affinity);
     styles.shaping_runs = splice_shaping_runs(styles.shaping_runs, &replaced, &inserted, shaping)?;
     styles.paint_runs = splice_paint_runs(styles.paint_runs, &replaced, &inserted, paint)?;
+    styles.align_composition_runs(overlay.layout_text());
     if let Some(search) = &mut styles.search_paint_overlay {
         search.remap_ranges(|range| map_base_range_to_overlay(overlay, &range).ok());
     }
@@ -13671,11 +13662,17 @@ mod tests {
         )
         .unwrap();
 
+        let joined_flag_end = regional_a.len() + regional_b.len();
+        let overlay = core.composition_overlay(writer).unwrap().unwrap();
+        assert_eq!(
+            overlay.selected_range_in_overlay(),
+            regional_a.len()..regional_a.len()
+        );
+        assert_eq!(overlay.presentation_caret_offset(), joined_flag_end);
+
         let committed = core
             .handle(writer, CoreEvent::Composition(CompositionEvent::Commit))
             .unwrap();
-        let joined_flag_end = format!("{regional_a}{regional_b}").len();
-
         assert!(committed.document_changed);
         assert_eq!(core.document().owned_text(), format!("{regional_a}{regional_b}x"));
         assert_eq!(

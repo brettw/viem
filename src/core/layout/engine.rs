@@ -23,6 +23,7 @@ use crate::document::{
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -39,6 +40,9 @@ mod code_wrap_tests;
 
 #[cfg(test)]
 mod adjacent_regions_tests;
+
+#[cfg(test)]
+mod geometry_validation_tests;
 
 #[cfg(test)]
 mod scroll_extent_tests;
@@ -75,6 +79,7 @@ pub struct LongLineLayoutCheckpoint {
     pub(super) document_id: DocumentId,
     pub(super) document_revision: Revision,
     pub(super) configuration_generation: ViewConfigurationGeneration,
+    pub(super) geometry_generation: u64,
     pub(super) measurement_environment_id: MeasurementEnvironmentId,
     pub(super) metrics_generation: MetricsGeneration,
     pub(super) hard_line_index: usize,
@@ -89,6 +94,18 @@ pub struct LongLineLayoutCheckpoint {
 }
 
 impl LongLineLayoutCheckpoint {
+    /// Reuse a continuation across paint changes or changes confined to
+    /// other lines. Its captured geometry must belong to this view's history.
+    pub(super) fn refresh_configuration(&mut self, view: &ViewLayout) -> bool {
+        let line = self.hard_line_index;
+        if !view.geometry_unchanged_since(self.geometry_generation, &(line..line + 1)) {
+            return false;
+        }
+        self.geometry_generation = view.geometry_generation();
+        self.configuration_generation = view.configuration_generation();
+        true
+    }
+
     /// Retarget a disposable composition checkpoint whose consumed prefix is
     /// byte-identical to the source view. Never install it in the base cache.
     pub(crate) fn for_unchanged_prefix(
@@ -271,6 +288,33 @@ pub struct LayoutRevision(pub u64);
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ViewConfigurationGeneration(pub u64);
+
+// Points and worker results can cross engine and view boundaries. A counter
+// local to either one would let unrelated geometry acquire the same stamp.
+fn allocate_identity(counter: &AtomicU64) -> Option<u64> {
+    counter
+        .fetch_update(AtomicOrdering::Relaxed, AtomicOrdering::Relaxed, |last| {
+            last.checked_add(1)
+        })
+        .ok()
+        .map(|last| last + 1)
+}
+
+impl LayoutRevision {
+    fn allocate() -> Result<Self, LayoutError> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        allocate_identity(&LAST)
+            .map(Self)
+            .ok_or(LayoutError::RevisionExhausted)
+    }
+}
+
+impl ViewConfigurationGeneration {
+    fn fresh() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(allocate_identity(&LAST).expect("view configuration identities exhausted"))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EdgeInsets {
@@ -1569,7 +1613,6 @@ impl CachedRegionalLine {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct RegionalLayoutCache {
     identity: Option<RegionalCacheIdentity>,
-    latest_revision: Option<LayoutRevision>,
     lines: BTreeMap<usize, CachedRegionalLine>,
     /// Hard line nearest the most recently published viewport. Eviction
     /// removes the cached line farthest from it, so a scroll position keeps
@@ -2128,12 +2171,6 @@ impl LayoutSnapshot {
         text_offset: usize,
         affinity: BoundaryAffinity,
     ) -> Result<CaretGeometry, LayoutError> {
-        if text_offset > self.text_len {
-            return Err(LayoutError::InvalidTextOffset(text_offset));
-        }
-        if !self.coverage.contains_text_offset(text_offset) {
-            return Err(LayoutError::OutsideMaterializedCoverage);
-        }
         let point = CaretPoint {
             document_id: self.document_id,
             document_revision: self.document_revision,
@@ -2141,8 +2178,11 @@ impl LayoutSnapshot {
             text_offset,
             affinity,
         };
-        if let Ok(geometry) = self.caret_geometry(point) {
-            return Ok(geometry);
+        // Provider caret stops have already passed grapheme validation.
+        // Only a missing stop can use the containing cluster as a fallback.
+        match self.caret_geometry(point) {
+            Err(LayoutError::NotACaretStop { .. }) => self.validate_grapheme_boundary(text_offset)?,
+            result => return result,
         }
 
         for (row_index, row) in self.rows.iter().enumerate() {
@@ -2161,9 +2201,6 @@ impl LayoutSnapshot {
                     is_cluster_fallback: true,
                 });
             }
-        }
-        if !self.horizontal_text_is_materialized(text_offset) {
-            return Err(LayoutError::OutsideMaterializedCoverage);
         }
         Err(LayoutError::NotACaretStop { text_offset })
     }
@@ -2375,21 +2412,22 @@ impl LayoutSnapshot {
         if !self.selection_range_is_covered(start.offset()..end.offset()) {
             return Err(LayoutError::OutsideMaterializedCoverage);
         }
-        for offset in [start.offset(), end.offset()] {
-            let valid = if let Some(sparse) = &self.horizontal_materialization {
-                self.rows.iter().any(|row| {
-                    offset == row.hard_line_range.start || offset == row.hard_line_range.end
-                }) || sparse.text.is_grapheme_boundary(offset).unwrap_or(false)
-            } else {
-                self.grapheme_boundaries.binary_search(&offset).is_ok()
-            };
-            if !valid {
-                return Err(LayoutError::InvalidGraphemeBoundary {
-                    text_offset: offset,
-                });
-            }
+        self.validate_grapheme_boundary(start.offset())?;
+        self.validate_grapheme_boundary(end.offset())
+    }
+
+    fn validate_grapheme_boundary(&self, offset: usize) -> Result<(), LayoutError> {
+        let valid = match &self.horizontal_materialization {
+            Some(sparse) => sparse.text.is_grapheme_boundary(offset).unwrap_or(false),
+            None => self.grapheme_boundaries.binary_search(&offset).is_ok(),
+        };
+        // Unicode treats CR LF as a single grapheme. When the LF is a
+        // semantic hard break, the literal CR still ends its own line.
+        if valid || self.rows.iter().any(|row| row.hard_line_range.end == offset) {
+            Ok(())
+        } else {
+            Err(LayoutError::InvalidGraphemeBoundary { text_offset: offset })
         }
-        Ok(())
     }
 
     fn selection_range_is_covered(&self, range: Range<usize>) -> bool {
@@ -2479,11 +2517,11 @@ pub(crate) struct LayoutJobViewConfiguration {
     wrap: bool,
     scale: f32,
     configuration_generation: ViewConfigurationGeneration,
+    geometry_generation: u64,
     default_style: ResolvedTextStyle,
     default_style_is_override: bool,
     style_runs: Vec<ShapeStyleRun>,
     style_runs_are_override: bool,
-    latest_layout_revision: Option<LayoutRevision>,
 }
 
 impl LayoutJobViewConfiguration {
@@ -2599,6 +2637,7 @@ pub type ViewLayoutState = ViewLayout;
 
 impl ViewLayout {
     pub fn new(width: f32, height: f32) -> Self {
+        let configuration_generation = ViewConfigurationGeneration::fresh();
         Self {
             search_matches: None,
             diff_presentation: None,
@@ -2618,8 +2657,8 @@ impl ViewLayout {
             insets: EdgeInsets::default(),
             wrap: true,
             scale: 1.0,
-            configuration_generation: ViewConfigurationGeneration(1),
-            geometry_generation: 1,
+            configuration_generation,
+            geometry_generation: configuration_generation.0,
             geometry_changes: std::collections::VecDeque::new(),
             default_style: ResolvedTextStyle::default(),
             default_style_is_override: false,
@@ -3402,9 +3441,11 @@ impl ViewLayout {
     }
 
     fn advance_geometry(&mut self, lines: Option<Range<usize>>) {
-        self.geometry_generation = self.geometry_generation.wrapping_add(1).max(1);
-        self.geometry_changes
-            .push_back((self.geometry_generation, lines));
+        // A configuration stamp belongs to one view. Remember the predecessor
+        // explicitly since other views can allocate intervening stamps.
+        let previous = self.geometry_generation;
+        self.geometry_generation = self.configuration_generation.0;
+        self.geometry_changes.push_back((previous, lines));
         while self.geometry_changes.len() > MAX_GEOMETRY_CHANGES {
             self.geometry_changes.pop_front();
         }
@@ -3417,18 +3458,14 @@ impl ViewLayout {
         if generation == self.geometry_generation {
             return true;
         }
-        let mut later = self
+        let Some(start) = self
             .geometry_changes
             .iter()
-            .filter(|(changed, _)| *changed > generation)
-            .peekable();
-        if later
-            .peek()
-            .is_none_or(|(first, _)| *first != generation.wrapping_add(1))
-        {
+            .rposition(|(old, _)| *old == generation)
+        else {
             return false;
-        }
-        later.all(|(_, changed)| {
+        };
+        self.geometry_changes.range(start..).all(|(_, changed)| {
             changed
                 .as_ref()
                 .is_some_and(|changed| changed.end <= lines.start || lines.end <= changed.start)
@@ -4081,17 +4118,11 @@ impl ViewLayout {
             wrap: self.wrap,
             scale: self.scale,
             configuration_generation: self.configuration_generation,
+            geometry_generation: self.geometry_generation,
             default_style: self.default_style.clone(),
             default_style_is_override: self.default_style_is_override,
             style_runs,
             style_runs_are_override: self.style_runs_are_override,
-            latest_layout_revision: self
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.revision)
-                .into_iter()
-                .chain(self.regional_cache.latest_revision)
-                .max(),
         }
     }
 
@@ -4139,7 +4170,7 @@ impl ViewLayout {
     pub(crate) fn cache_layout_job_region(
         &mut self,
         region: RegionalLayoutSnapshot,
-    ) -> Result<LayoutRevision, ViewHeightIndexError> {
+    ) -> Result<LayoutRevision, LayoutError> {
         let prepared = self.prepare_layout_job_region(region)?;
         self.commit_regional_cache(&prepared, false);
         self.height_index = prepared.height_index;
@@ -4151,7 +4182,7 @@ impl ViewLayout {
     /// exact. Keep its text at the same screen position by translating it, and
     /// publish the new extent, under a new revision. Returns whether the
     /// visible snapshot or viewport changed.
-    pub(crate) fn realign_snapshot_with_heights(&mut self) -> Result<bool, ViewHeightIndexError> {
+    pub(crate) fn realign_snapshot_with_heights(&mut self) -> Result<bool, LayoutError> {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return Ok(false);
         };
@@ -4197,15 +4228,9 @@ impl ViewLayout {
         {
             return Ok(false);
         }
-        let newest = snapshot.revision.max(
-            self.regional_cache
-                .latest_revision
-                .unwrap_or(snapshot.revision),
-        );
-        let revision = LayoutRevision(newest.0.wrapping_add(1).max(1));
+        let revision = LayoutRevision::allocate()?;
         let refreshed = translate_partial_snapshot(snapshot, &self.height_index, revision)?;
         self.snapshot = Some(refreshed);
-        self.regional_cache.latest_revision = Some(revision);
         self.viewport_top = self.clamp_viewport_top(self.viewport_top + delta);
         Ok(true)
     }
@@ -4214,7 +4239,7 @@ impl ViewLayout {
         &mut self,
         job_id: LayoutJobId,
         region: RegionalLayoutSnapshot,
-    ) -> Result<LayoutRevision, ViewHeightIndexError> {
+    ) -> Result<LayoutRevision, LayoutError> {
         let changed_range = region.hard_lines.clone();
         let prepared = self.prepare_layout_job_region(region)?;
         let previous_coverage_start = self
@@ -4254,7 +4279,7 @@ impl ViewLayout {
         job_id: LayoutJobId,
         region: RegionalLayoutSnapshot,
         requested_viewport_top: f32,
-    ) -> Result<LayoutRevision, ViewHeightIndexError> {
+    ) -> Result<LayoutRevision, LayoutError> {
         let prepared = self.prepare_layout_job_region(region)?;
         let mut snapshot =
             partial_snapshot_from_region(&prepared.region, &prepared.height_index, self.scale)?;
@@ -4314,21 +4339,10 @@ impl ViewLayout {
     fn prepare_layout_job_region(
         &self,
         mut region: RegionalLayoutSnapshot,
-    ) -> Result<PreparedRegionalInstall, ViewHeightIndexError> {
-        let newest_revision = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.revision)
-            .into_iter()
-            .chain(self.regional_cache.latest_revision)
-            .max();
-        let installed_revision = newest_revision.map_or(region.revision, |current| {
-            if region.revision > current {
-                region.revision
-            } else {
-                LayoutRevision(current.0.wrapping_add(1).max(1))
-            }
-        });
+    ) -> Result<PreparedRegionalInstall, LayoutError> {
+        // Installation can join independently computed regions or translate
+        // an existing viewport. Stamp the final geometry in publication order.
+        let installed_revision = LayoutRevision::allocate()?;
         region.rebind_revision(installed_revision);
 
         let identity = RegionalCacheIdentity {
@@ -4374,14 +4388,16 @@ impl ViewLayout {
             if line.hard_line_index != expected {
                 return Err(ViewHeightIndexError::InconsistentLayoutSnapshot(
                     "regional hard-line records are not contiguous and ordered",
-                ));
+                )
+                .into());
             }
             expected += line.hard_line_span();
         }
         if expected != region.hard_lines.end {
             return Err(ViewHeightIndexError::InconsistentLayoutSnapshot(
                 "regional result count does not match its hard-line range",
-            ));
+            )
+            .into());
         }
         // Contiguous exact lines replace one index range: each replacement
         // splits and rejoins the persistent tree.
@@ -4446,11 +4462,10 @@ impl ViewLayout {
         }
         self.regional_cache
             .enforce_limits(self.effective_regional_cache_limits());
-        self.regional_cache.latest_revision = Some(prepared.installed_revision);
     }
 
     fn bump_configuration(&mut self, invalidates_heights: bool) {
-        self.configuration_generation.0 = self.configuration_generation.0.wrapping_add(1).max(1);
+        self.configuration_generation = ViewConfigurationGeneration::fresh();
         if invalidates_heights {
             self.advance_geometry(None);
             self.regional_cache = self.regional_cache.replacement(None);
@@ -5185,6 +5200,7 @@ fn reconcile_height_index_count(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LayoutError {
+    RevisionExhausted,
     Measurement(MeasurementError),
     DocumentStyle(DocumentStyleError),
     HeightIndex(ViewHeightIndexError),
@@ -5682,7 +5698,6 @@ impl<'a> LayoutRunControl<'a> {
 
 pub struct LayoutEngine<P: TextMeasurementProvider> {
     provider: P,
-    next_layout_revision: u64,
     shape_cache: ShapeCache,
     default_font_metrics: Option<DefaultFontMetrics>,
     decoration_shape_cache: ShapeCache,
@@ -5711,7 +5726,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
     pub fn new(provider: P) -> Self {
         Self {
             provider,
-            next_layout_revision: 1,
             shape_cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_BYTES),
             default_font_metrics: None,
             decoration_shape_cache: ShapeCache::new(DEFAULT_DECORATION_SHAPE_CACHE_BYTES),
@@ -5841,7 +5855,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         // next identifier and returns it, so later jobs keep their numbering.
         let installed = view.last_installed_layout_job;
         let newest = view.active_layout_job().into_iter().chain(installed).max();
-        let job = LayoutJobId(newest.map_or(1, |newest| newest.0 + 1));
+        let job = LayoutJobId(
+            newest
+                .map_or(Some(1), |id| id.0.checked_add(1))
+                .ok_or(LayoutError::RevisionExhausted)?,
+        );
         let request = prepare(view, requirements, job).map_err(job_error)?;
         let candidate =
             compute_layout_job(self, &request, LayoutExecutionContext::FrontendMainThread)
@@ -5856,7 +5874,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             },
             candidate,
         )
-        .unwrap_or_else(|rejection| panic!("whole-document layout was rejected: {rejection:?}"));
+        .map_err(|rejection| match rejection {
+            super::jobs::LayoutJobInstallRejection::Layout(error) => error,
+            other => panic!("whole-document layout was rejected: {other:?}"),
+        })?;
         view.last_installed_layout_job = installed;
         Ok(())
     }
@@ -6264,13 +6285,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             return Err(LayoutError::MetricsChangedDuringShape.into());
         }
 
-        let layout_revision = LayoutRevision(view.latest_layout_revision.map_or(
-            self.next_layout_revision,
-            |revision| {
-                self.next_layout_revision
-                    .max(revision.0.wrapping_add(1).max(1))
-            },
-        ));
+        let layout_revision = LayoutRevision::allocate()?;
         let mut diagnostics: Vec<_> = shaped
             .iter()
             .flat_map(|fragment| fragment.diagnostics.iter().cloned())
@@ -6838,6 +6853,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 document_id,
                 document_revision,
                 configuration_generation: view.configuration_generation,
+                geometry_generation: view.geometry_generation,
                 measurement_environment_id,
                 metrics_generation,
                 hard_line_index,
@@ -6979,7 +6995,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             horizontal_materialization: None,
         };
         control.checkpoint()?;
-        self.next_layout_revision = layout_revision.0.wrapping_add(1).max(1);
         Ok(result)
     }
 
@@ -11551,7 +11566,7 @@ mod tests {
         let mut copy = original.clone();
         assert!(Arc::ptr_eq(&copy.rows, &original.rows));
         let old_revision = original.revision;
-        let revision = LayoutRevision(old_revision.0 + 1);
+        let revision = LayoutRevision::allocate().unwrap();
         copy.rebind_revision(revision);
         // Caret stops carry no identity; each snapshot stamps its own.
         assert!(Arc::ptr_eq(&copy.rows, &original.rows));

@@ -151,6 +151,7 @@ pub use position::{
     ProjectedBlockBoundary, ProjectedLeafBoundary, RangeSet, SourceAnchorProvenance, SourcePartId,
     SourcePoint, SourceRange, Splice, TextAnchor, TextRange, UnresolvableAnchor,
 };
+pub(crate) use projection::CompositionText;
 pub use projection::{
     Block, BlockDirectFormatting, BlockKind, CodeBlockKind, CodeClipboardRepresentation, Format,
     FormattedDocument, FormattedPayloadError, FormattedTextPayload, HardLineInfo,

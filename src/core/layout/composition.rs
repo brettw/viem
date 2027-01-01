@@ -1,7 +1,53 @@
 //! Bounded transient text capture for marked-text layout.
 use super::{LayoutError, LayoutJobError, LongLineLayoutCheckpoint, ViewLayout, MAX_LONG_LINE_LAYOUT_SLICE_BYTES};
-use crate::document::FormattedTextTree;
+use crate::document::{CompositionText, FormattedTextTree};
 use std::ops::Range;
+
+impl super::DocumentLayoutStyles {
+    /// A joined grapheme takes the style of its first scalar. Move both
+    /// sides of a split style boundary together, keeping the IME ranges
+    /// exact. Pairing of regional indicators can change beyond the splice.
+    pub(crate) fn align_composition_runs(&mut self, text: &CompositionText) {
+        // Both lists are ordered and disjoint within each layer. Advance
+        // their endpoints together without building a per-character map.
+        let mut joins = text.joined_ranges().peekable();
+        if joins.peek().is_none() {
+            return;
+        }
+        {
+            let mut shapes = self
+                .shaping_runs
+                .iter_mut()
+                .flat_map(|run| [&mut run.text_range.start, &mut run.text_range.end])
+                .peekable();
+            let mut paints = self
+                .paint_runs
+                .iter_mut()
+                .flat_map(|run| [&mut run.text_range.start, &mut run.text_range.end])
+                .peekable();
+            for joined in joins {
+                align_endpoints(&mut shapes, &joined);
+                align_endpoints(&mut paints, &joined);
+                if shapes.peek().is_none() && paints.peek().is_none() {
+                    break;
+                }
+            }
+        }
+        self.shaping_runs.retain(|run| !run.text_range.is_empty());
+        self.paint_runs.retain(|run| !run.text_range.is_empty());
+    }
+}
+
+fn align_endpoints<'a>(
+    endpoints: &mut std::iter::Peekable<impl Iterator<Item = &'a mut usize>>,
+    joined: &Range<usize>,
+) {
+    while let Some(at) = endpoints.next_if(|at| **at <= joined.end) {
+        if *at >= joined.start {
+            *at = joined.end;
+        }
+    }
+}
 
 pub(crate) fn capture_range(
     tree: &FormattedTextTree,
@@ -59,6 +105,92 @@ pub(crate) fn capture_range(
 mod tests {
     use super::super::LayoutCancellationToken;
     use super::*;
+    use crate::document::Document;
+    use crate::layout::{DocumentLayoutStyles, PaintStyleRun, ShapeStyleRun};
+
+    #[test]
+    fn composition_alignment_stops_before_unrelated_styled_flags() {
+        let prefix = "🇦🇧x";
+        let flags = "🇦🇧".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES / 8 + 2);
+        let document = Document::new(format!("🇧x{flags}"));
+        let mut styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
+        for start in (0..flags.len()).step_by(16) {
+            let at = prefix.len() + start;
+            styles.shaping_runs.push(ShapeStyleRun {
+                text_range: at..at + 8,
+                style: styles.default_shaping_style.clone(),
+            });
+        }
+        let original = styles.shaping_runs.clone();
+        let (_, work) = crate::document::measure_document_work(|| {
+            let text = CompositionText::new(document.projection(), 0..0, "🇦").unwrap();
+            styles.align_composition_runs(&text);
+        });
+        assert_eq!(styles.shaping_runs, original);
+        assert!(work.command_grapheme_scan_bytes <= prefix.len(), "{work:?}");
+    }
+
+    #[test]
+    fn composition_alignment_repairs_shifted_flag_pairs_in_one_pass() {
+        let flags = "🇦🇧".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES / 8 + 2);
+        let document = Document::new(&flags);
+        let mut styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
+        let starts = (0..flags.len()).step_by(16);
+        for start in starts.clone() {
+            styles.paint_runs.push(PaintStyleRun {
+                text_range: start + 4..start + 12,
+                paint: styles.default_paint.clone(),
+            });
+        }
+        let (_, work) = crate::document::measure_document_work(|| {
+            let text = CompositionText::new(document.projection(), 0..0, "🇦").unwrap();
+            styles.align_composition_runs(&text);
+        });
+        assert!(styles
+            .paint_runs
+            .iter()
+            .map(|run| run.text_range.clone())
+            .eq(starts.map(|start| start + 8..start + 16)));
+        assert!(
+            work.command_grapheme_scan_bytes <= 3 * flags.len(),
+            "{work:?}"
+        );
+    }
+
+    #[test]
+    fn composition_runs_follow_the_first_scalar_of_each_joined_grapheme() {
+        // The accent joins the preceding letter. Inserting a regional
+        // indicator changes which of the following indicators form pairs.
+        for (text, at, marked, ranges, expected) in [
+            ("ax", 1, "\u{301}", vec![0..1, 1..3, 3..4], vec![0..3, 3..4]),
+            ("🇧🇨🇩", 0, "🇦", vec![0..4, 4..12, 12..16], vec![0..8, 8..16]),
+        ] {
+            let document = Document::new(text);
+            let mut styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
+            for range in ranges {
+                styles.shaping_runs.push(ShapeStyleRun {
+                    text_range: range.clone(),
+                    style: styles.default_shaping_style.clone(),
+                });
+                styles.paint_runs.push(PaintStyleRun {
+                    text_range: range,
+                    paint: styles.default_paint.clone(),
+                });
+            }
+            let text = CompositionText::new(document.projection(), at..at, marked).unwrap();
+            styles.align_composition_runs(&text);
+            assert!(styles
+                .shaping_runs
+                .iter()
+                .map(|run| &run.text_range)
+                .eq(&expected));
+            assert!(styles
+                .paint_runs
+                .iter()
+                .map(|run| &run.text_range)
+                .eq(&expected));
+        }
+    }
 
     #[test]
     fn capture_reaches_real_break_and_preserves_unicode_boundaries() {

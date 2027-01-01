@@ -11,8 +11,8 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::document::{
-    Association, BoundaryAffinity, CommittedModelTransaction, DeletionRecovery, Document,
-    DocumentError, DocumentId, FormattedPayloadEdit,
+    Association, BoundaryAffinity, CommittedModelTransaction, CompositionText, DeletionRecovery,
+    Document, DocumentError, DocumentId, FormattedPayloadEdit, FormattedTextError,
     FormattedTextPayload, FormattedTextTree, MappingOutcome, ModelRequest, ModelTransactionError,
     PositionError, PreparedModelTransaction, Revision, StyleProperty, StylePropertyValue, TextEdit,
 };
@@ -91,8 +91,8 @@ impl CompositionUpdate {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CompositionSession {
     target: CompositionTarget,
-    base_text: FormattedTextTree,
-    layout_text: FormattedTextTree,
+    text: CompositionText,
+    caret: usize,
     marked_text: String,
     selected_range: Range<usize>,
     generation: u64,
@@ -102,15 +102,13 @@ impl CompositionSession {
     /// Begin a session over a validated snapshot target.
     pub fn begin(document: &Document, target: CompositionTarget) -> Result<Self, CompositionError> {
         validate_target(document, &target)?;
-        let base_text = document.projection().text_tree().clone();
-        let layout_text = base_text
-            .splice_prevalidated_batch(&[(target.replacement_range.clone(), "")])
-            .map_err(DocumentError::FormattedTextStorage)
-            .map_err(CompositionError::Document)?;
+        let text =
+            CompositionText::new(document.projection(), target.replacement_range.clone(), "")?;
+        let caret = text.caret(0)?;
         Ok(Self {
             target,
-            base_text,
-            layout_text,
+            text,
+            caret,
             marked_text: String::new(),
             selected_range: 0..0,
             generation: 0,
@@ -171,15 +169,17 @@ impl CompositionSession {
         // Build once per payload, before publishing any session state. Repeated
         // presentation exports then share one immutable tree identity, and a
         // selection-only update preserves the same reusable text geometry.
-        let layout_text = if self.marked_text == update.marked_text {
-            self.layout_text.clone()
+        let text = if self.marked_text == update.marked_text {
+            self.text.clone()
         } else {
-            self.base_text
-                .splice_prevalidated_batch(&[(self.target.replacement_range.clone(), update.marked_text.as_str())])
-                .map_err(DocumentError::FormattedTextStorage)
-                .map_err(CompositionError::Document)?
+            CompositionText::new(
+                document.projection(),
+                self.replacement_range(),
+                &update.marked_text,
+            )?
         };
-        self.layout_text = layout_text;
+        self.caret = text.caret(update.selected_range.end)?;
+        self.text = text;
         self.marked_text = update.marked_text;
         self.selected_range = update.selected_range;
         self.generation = self.generation.saturating_add(1);
@@ -198,16 +198,15 @@ impl CompositionSession {
     pub fn cancel(self, document: &Document) -> Result<CompositionRestoration, CompositionError> {
         self.validate_document(document)?;
         let original_range_text = self
-            .base_text
-            .slice(self.target.replacement_range.clone())
-            .map_err(DocumentError::FormattedTextStorage)
-            .map_err(CompositionError::Document)?;
+            .text
+            .base
+            .slice(self.target.replacement_range.clone())?;
         Ok(CompositionRestoration {
             document_id: self.target.document_id,
             revision: self.target.revision,
             replacement_range: self.target.replacement_range,
             original_range_text,
-            original_formatted_text: self.base_text,
+            original_formatted_text: self.text.base,
         })
     }
 
@@ -398,8 +397,8 @@ impl CompositionSession {
             document_id: self.target.document_id,
             revision: self.target.revision,
             generation: self.generation,
-            base_text: self.base_text.clone(),
-            layout_text: self.layout_text.clone(),
+            text: self.text.clone(),
+            caret: self.caret,
             replacement_range: self.target.replacement_range.clone(),
             marked_text: self.marked_text.clone(),
             selected_range: self.selected_range.clone(),
@@ -414,8 +413,8 @@ pub struct CompositionOverlay {
     document_id: DocumentId,
     revision: Revision,
     generation: u64,
-    base_text: FormattedTextTree,
-    layout_text: FormattedTextTree,
+    text: CompositionText,
+    caret: usize,
     replacement_range: Range<usize>,
     marked_text: String,
     selected_range: Range<usize>,
@@ -424,10 +423,8 @@ pub struct CompositionOverlay {
 impl CompositionOverlay {
     /// Persistent text for bounded layout capture. Every export of this marked
     /// payload shares one tree identity; no splice or leaf allocation occurs.
-    pub(crate) fn layout_text_tree(
-        &self,
-    ) -> Result<FormattedTextTree, crate::document::FormattedTextError> {
-        Ok(self.layout_text.clone())
+    pub(crate) fn layout_text(&self) -> &CompositionText {
+        &self.text
     }
 
     pub fn document_id(&self) -> DocumentId {
@@ -445,7 +442,7 @@ impl CompositionOverlay {
     /// Explicitly materialize the unchanged prefix. Regional presentation
     /// code should prefer [`Self::text_in_range`].
     pub fn prefix(&self) -> String {
-        self.base_text
+        self.text.base
             .slice(0..self.replacement_range.start)
             .expect("a validated composition target remains a valid tree range")
     }
@@ -457,18 +454,18 @@ impl CompositionOverlay {
     /// Explicitly materialize the unchanged suffix. Regional presentation
     /// code should prefer [`Self::text_in_range`].
     pub fn suffix(&self) -> String {
-        self.base_text
-            .slice(self.replacement_range.end..self.base_text.byte_len())
+        self.text.base
+            .slice(self.replacement_range.end..self.text.base.byte_len())
             .expect("a validated composition target remains a valid tree range")
     }
 
     pub fn base_utf8_len(&self) -> usize {
-        self.base_text.byte_len()
+        self.text.base.byte_len()
     }
 
     /// UTF-8 byte length of the disposable formatted projection.
     pub fn utf8_len(&self) -> usize {
-        self.base_text.byte_len() - self.replacement_range.len() + self.marked_text.len()
+        self.text.tree.byte_len()
     }
 
     /// Map a boundary in the immutable base projection to the corresponding
@@ -486,7 +483,7 @@ impl CompositionOverlay {
         {
             return Some(offset);
         }
-        if offset < self.replacement_range.end || offset > self.base_text.byte_len() {
+        if offset < self.replacement_range.end || offset > self.text.base.byte_len() {
             return None;
         }
         self.marked_range()
@@ -498,7 +495,7 @@ impl CompositionOverlay {
     /// to the replaced and marked payloads; unchanged prefix/suffix topology is
     /// supplied by the source-backed formatted snapshot.
     pub fn hard_line_count(&self, base_hard_line_count: usize) -> Option<usize> {
-        let removed = self.base_text.slice(self.replacement_range.clone()).ok()?;
+        let removed = self.text.base.slice(self.replacement_range.clone()).ok()?;
         let removed_breaks = removed.bytes().filter(|byte| *byte == b'\n').count();
         let inserted_breaks = self
             .marked_text
@@ -514,53 +511,12 @@ impl CompositionOverlay {
     /// projection. Presentation adapters use this to fetch only text covered
     /// by their bounded layout snapshot.
     pub fn text_in_range(&self, range: Range<usize>) -> Option<String> {
-        if range.start > range.end || range.end > self.utf8_len() {
-            return None;
-        }
-        if !self.is_char_boundary(range.start) || !self.is_char_boundary(range.end) {
-            return None;
-        }
-
-        let marked_start = self.replacement_range.start;
-        let marked_end = marked_start + self.marked_text.len();
-        let mut result = String::with_capacity(range.len());
-        append_tree_intersection(&mut result, &self.base_text, 0, 0, marked_start, &range)?;
-        append_intersection(&mut result, &self.marked_text, marked_start, &range);
-        append_tree_intersection(
-            &mut result,
-            &self.base_text,
-            self.replacement_range.end,
-            marked_end,
-            self.utf8_len(),
-            &range,
-        )?;
-        Some(result)
+        self.text.tree.slice(range).ok()
     }
 
-    fn is_char_boundary(&self, offset: usize) -> bool {
-        let marked_start = self.replacement_range.start;
-        let marked_end = marked_start + self.marked_text.len();
-        if offset <= marked_start {
-            self.base_text.is_char_boundary(offset).unwrap_or(false)
-        } else if offset <= marked_end {
-            self.marked_text.is_char_boundary(offset - marked_start)
-        } else {
-            self.base_text
-                .is_char_boundary(self.replacement_range.end + offset - marked_end)
-                .unwrap_or(false)
-        }
-    }
-
-    /// Materialize the temporary formatted text. Layout code can instead use
-    /// `prefix`, `marked_text`, and `suffix` to avoid this allocation.
+    /// Materialize the temporary formatted text for an explicit full read.
     pub fn formatted_text(&self) -> String {
-        let mut text = String::with_capacity(
-            self.base_text.byte_len() - self.replacement_range.len() + self.marked_text.len(),
-        );
-        text.push_str(&self.prefix());
-        text.push_str(&self.marked_text);
-        text.push_str(&self.suffix());
-        text
+        self.text.tree.flatten()
     }
 
     pub fn replacement_range(&self) -> Range<usize> {
@@ -580,38 +536,12 @@ impl CompositionOverlay {
         let end = self.replacement_range.start + self.selected_range.end;
         start..end
     }
-}
 
-fn append_intersection(
-    output: &mut String,
-    segment: &str,
-    segment_start: usize,
-    requested: &Range<usize>,
-) {
-    let segment_end = segment_start + segment.len();
-    let start = requested.start.max(segment_start);
-    let end = requested.end.min(segment_end);
-    if start < end {
-        output.push_str(&segment[start - segment_start..end - segment_start]);
+    /// Keep the IME's exact selection, but display its end after a grapheme
+    /// that joins across the splice (for example, two regional indicators).
+    pub(crate) fn presentation_caret_offset(&self) -> usize {
+        self.caret
     }
-}
-
-fn append_tree_intersection(
-    output: &mut String,
-    tree: &FormattedTextTree,
-    source_start: usize,
-    projected_start: usize,
-    projected_end: usize,
-    requested: &Range<usize>,
-) -> Option<()> {
-    let start = requested.start.max(projected_start);
-    let end = requested.end.min(projected_end);
-    if start < end {
-        let local_start = source_start.checked_add(start - projected_start)?;
-        let local_end = source_start.checked_add(end - projected_start)?;
-        output.push_str(&tree.slice(local_start..local_end).ok()?);
-    }
-    Some(())
 }
 
 /// The result of cancelling a session. It lets layout restore the exact base
@@ -805,6 +735,12 @@ impl std::error::Error for CompositionError {
     }
 }
 
+impl From<FormattedTextError> for CompositionError {
+    fn from(error: FormattedTextError) -> Self {
+        Self::Document(DocumentError::FormattedTextStorage(error))
+    }
+}
+
 impl From<PositionError> for CompositionError {
     fn from(error: PositionError) -> Self {
         Self::Position(error)
@@ -919,6 +855,41 @@ fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
 mod tests {
     use super::*;
     use crate::document::{Encoding, Format};
+
+    #[test]
+    fn composition_keeps_an_image_separate_from_a_marked_accent() {
+        let document = Document::from_bytes(
+            b"![img](local.png)x".to_vec(),
+            Encoding::Utf8,
+            Format::Markdown,
+        )
+        .unwrap();
+        let at = "\u{fffc}".len();
+        let mut session = CompositionSession::begin_at_offsets(&document, at..at).unwrap();
+        let overlay = session
+            .update(&document, CompositionUpdate::new("\u{301}", 0..0))
+            .unwrap();
+        assert_eq!(overlay.presentation_caret_offset(), at);
+    }
+
+    #[test]
+    fn composition_caret_queries_reuse_the_joined_boundary() {
+        let document = Document::new("\u{301}x");
+        let mut session = CompositionSession::begin_at_offsets(&document, 0..0).unwrap();
+        session
+            .update(&document, CompositionUpdate::new("a", 1..1))
+            .unwrap();
+        let (_, work) = crate::document::measure_document_work(|| {
+            let overlay = session.overlay(&document).unwrap();
+            assert_eq!(overlay.selected_range_in_overlay(), 1..1);
+            assert_eq!(overlay.presentation_caret_offset(), 3);
+        });
+        assert_eq!(work.command_grapheme_scan_bytes, 0);
+        let moved = session
+            .update(&document, CompositionUpdate::new("a", 0..0))
+            .unwrap();
+        assert_eq!(moved.presentation_caret_offset(), 0);
+    }
 
     #[test]
     fn update_produces_an_overlay_without_mutating_document() {

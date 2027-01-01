@@ -65,21 +65,17 @@ impl<P: TextMeasurementProvider> Core<P> {
             inspect_layout_provider(&view.engine),
         )
         .ok_or(LayoutError::NoRows)?;
-        let (caret_offset, caret_affinity) = overlay.as_ref().map_or_else(
-            || {
-                let position = view.commands.visual_position().unwrap_or_else(|| {
-                    crate::command::layout_motion::VisualPosition {
-                        text_offset: view.commands.cursor(),
-                        affinity: view.commands.boundary_affinity(),
-                    }
-                });
-                (position.text_offset, position.affinity)
-            },
-            |overlay| (
-                overlay.selected_range_in_overlay().end,
-                BoundaryAffinity::Downstream,
-            ),
-        );
+        let (caret_offset, caret_affinity) = if let Some(overlay) = &overlay {
+            (overlay.presentation_caret_offset(), BoundaryAffinity::Downstream)
+        } else {
+            let position = view.commands.visual_position().unwrap_or_else(|| {
+                crate::command::layout_motion::VisualPosition {
+                    text_offset: view.commands.cursor(),
+                    affinity: view.commands.boundary_affinity(),
+                }
+            });
+            (position.text_offset, position.affinity)
+        };
         let current_row = snapshot
             .logical_endpoint_geometry(caret_offset, caret_affinity)
             .or_else(|error| match error {
@@ -370,6 +366,57 @@ fn physical_indexes_for_presentation_range(
 mod tests {
     use super::*;
     use crate::layout::MockTextMeasurementProvider;
+
+    #[test]
+    fn append_after_literal_cr_keeps_the_current_line_and_upstream_caret() {
+        let document = Document::from_bytes_with_file_format(
+            b"a\r\nb".to_vec(),
+            Encoding::Utf8,
+            Format::PlainText,
+            crate::document::FileFormat::Unix,
+        )
+        .unwrap();
+        let mut core = Core::new(document);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 320., 80.);
+        core.set_number(view, true).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::key('A')))
+            .unwrap();
+        assert_eq!(core.command_state(view).unwrap().cursor(), 2);
+        let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+        assert_eq!(
+            snapshot.logical_endpoint_geometry(2, BoundaryAffinity::Downstream),
+            Err(LayoutError::NotACaretStop { text_offset: 2 }),
+        );
+        let end = core.document().text_point(2).unwrap();
+        let selection = crate::document::TextRange::new(end, end).unwrap();
+        let rectangles = snapshot
+            .selection_rectangles(selection, BoundaryAffinity::Upstream)
+            .unwrap();
+        assert_eq!(rectangles[0].row_index, 0);
+        assert!(core.line_number_regions(view).unwrap()[0].current);
+    }
+
+    #[test]
+    fn composition_before_a_hard_break_keeps_literal_cr_on_its_line() {
+        let mut core = Core::new(Document::new("a\nb"));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 320., 15.);
+        core.set_number(view, true).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::key('i')))
+            .unwrap();
+        let target = CompositionTarget::at_offsets(core.document(), 1..1).unwrap();
+        let event = CoreEvent::Composition;
+        core.handle(view, event(CompositionEvent::Begin(target)))
+            .unwrap();
+        let update = crate::CompositionUpdate::new("\r", 1..1);
+        core.handle(view, event(CompositionEvent::Update(update)))
+            .unwrap();
+        let top = core.presentation_layout(view).unwrap().viewport_top();
+        assert_eq!(top, 0.0);
+        assert!(core.line_number_regions(view).unwrap()[0].current);
+        core.handle(view, event(CompositionEvent::Commit)).unwrap();
+        assert_eq!(core.command_state(view).unwrap().cursor(), 2);
+        assert_eq!(core.layout(view).unwrap().viewport_top(), top);
+    }
 
     #[test]
     fn finite_long_line_scroll_reuses_checkpoints_and_keeps_failed_work_atomic() {

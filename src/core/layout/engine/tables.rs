@@ -1979,12 +1979,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             .table_context
             .as_ref()
             .ok_or(LayoutError::InvalidGeometry)?;
-        let revision = LayoutRevision(
-            self.next_layout_revision.max(
-                view.latest_layout_revision
-                    .map_or(1, |revision| revision.0 + 1),
-            ),
-        );
+        let revision = LayoutRevision::allocate()?;
         let content_insets = add_insets(view.insets, styles.document_insets);
         let before = (
             self.table_cache.measured_cells,
@@ -2107,7 +2102,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 let text = tree
                     .slice(range.clone())
                     .map_err(|_| LayoutError::InvalidTextOffset(range.start))?;
-                let mut part = self.layout_hard_line_region_cancellable(
+                let part = self.layout_hard_line_region_cancellable(
                     document_id,
                     document_revision,
                     &text,
@@ -2121,7 +2116,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     view,
                     cancellation,
                 )?;
-                part.rebind_revision(revision);
                 lines.extend(part.lines.into_iter().map(Arc::unwrap_or_clone));
             }
         }
@@ -2145,7 +2139,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         if self.provider.metrics_generation() != metrics_generation {
             return Err(LayoutError::MetricsChangedDuringShape.into());
         }
-        self.next_layout_revision = self.next_layout_revision.max(revision.0.saturating_add(1));
         Ok(RegionalLayoutSnapshot {
             whitespace_unit: styles.whitespace_shaping_style.size * view.scale * 0.5,
             default_row_advance,

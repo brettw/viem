@@ -110,10 +110,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             let overlay = self.composition_overlay(id)?.ok_or(
                 CoreError::Composition(CompositionError::NoActiveSession),
             )?;
-            let tree = overlay
-                .layout_text_tree()
-                .map_err(DocumentError::FormattedTextStorage)?;
-            Ok(layout.whitespace_markers(&tree, snapshot, viewport))
+            Ok(layout.whitespace_markers(&overlay.layout_text().tree, snapshot, viewport))
         } else {
             Ok(layout.whitespace_markers(
                 self.document.projection().text_tree(),

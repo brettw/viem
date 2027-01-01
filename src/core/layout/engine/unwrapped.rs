@@ -877,6 +877,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             document_id,
             document_revision,
             configuration_generation: view.configuration_generation,
+            geometry_generation: view.geometry_generation,
             measurement_environment_id: region.measurement_environment_id,
             metrics_generation: region.metrics_generation,
             hard_line_index: slice.hard_line_index,
@@ -920,12 +921,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let measurement_environment_id = self.provider.measurement_environment_id();
         let metrics_generation = self.provider.metrics_generation();
         let mut whitespace_unit = styles.whitespace_shaping_style.size * view.scale * 0.5;
-        let layout_revision = LayoutRevision(
-            view.latest_layout_revision
-                .map_or(self.next_layout_revision, |old| {
-                    self.next_layout_revision.max(old.0.wrapping_add(1).max(1))
-                }),
-        );
+        let layout_revision = LayoutRevision::allocate()?;
         let default_style = if view.default_style_is_override {
             &view.default_style
         } else {
@@ -1759,9 +1755,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         if self.provider.metrics_generation() != metrics_generation {
             return Err(LayoutError::MetricsChangedDuringShape.into());
         }
-        self.next_layout_revision = self
-            .next_layout_revision
-            .max(layout_revision.0.wrapping_add(1).max(1));
         let mut paint_runs = styles.paint_runs.clone();
         normalize_search_paint(
             &mut paint_runs,

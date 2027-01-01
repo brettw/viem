@@ -1,7 +1,7 @@
 //! Immutable text/line input for indentation, including disposable composition.
 //! A composition is a sparse view over the real projection, never a forged
 //! document with invalid provenance or source mappings.
-use crate::document::{FormattedDocument, FormattedTextTree};
+use crate::document::{CompositionText, FormattedDocument, FormattedTextTree};
 use super::{DocumentLayoutStyles, DocumentStyleError, ResolvedTextStyle, ShapeStyleRun};
 use std::{ops::Range, sync::Arc};
 
@@ -12,7 +12,7 @@ pub(crate) struct IndentProjection {
 }
 #[derive(Clone, Debug)]
 struct Overlay {
-    text: FormattedTextTree,
+    text: CompositionText,
     replacement: Range<usize>,
     marked: Range<usize>,
     first: usize,
@@ -22,7 +22,7 @@ struct Overlay {
 }
 impl IndentProjection {
     pub(crate) fn new(base: Arc<FormattedDocument>) -> Self { Self { base, overlay: None } }
-    pub(crate) fn composition(base: Arc<FormattedDocument>, tree: FormattedTextTree, replaced: Range<usize>, marked_text: &str,
+    pub(crate) fn composition(base: Arc<FormattedDocument>, text: CompositionText, replaced: Range<usize>, marked_text: &str,
         inserted_style: ResolvedTextStyle) -> Result<Self, super::LayoutError> {
         let marked = replaced.start..replaced.start + marked_text.len();
         let first = base.presentation_line_at_offset(replaced.start).ok_or(super::LayoutError::InvalidTextOffset(replaced.start))?;
@@ -56,11 +56,11 @@ impl IndentProjection {
         if line_start < end || lines.is_empty() || !marked_text.is_empty() {
             lines.push(line_start..end);
         }
-        Ok(Self { base, overlay: Some(Overlay { text: tree, replacement: replaced,
+        Ok(Self { base, overlay: Some(Overlay { text, replacement: replaced,
             marked, first, old_end: last + 1, lines, inserted_style }) })
     }
     pub(crate) fn text_tree(&self) -> &FormattedTextTree {
-        self.overlay.as_ref().map_or(self.base.text_tree(), |o| &o.text)
+        self.overlay.as_ref().map_or(self.base.text_tree(), |o| &o.text.tree)
     }
     pub(crate) fn presentation_line_count(&self) -> usize {
         self.base.presentation_line_count() + self.overlay.as_ref().map_or(0, |o| o.lines.len())
@@ -85,7 +85,7 @@ impl IndentProjection {
     pub(crate) fn shares_presentation_lines_with(&self, other: &Self) -> bool {
         match (&self.overlay, &other.overlay) {
             (None,None) => self.base.shares_presentation_lines_with(&other.base),
-            (Some(a),Some(b)) => a.text.shares_root_with(&b.text) && a.first == b.first && a.old_end == b.old_end && a.lines == b.lines,
+            (Some(a),Some(b)) => a.text.tree.shares_root_with(&b.text.tree) && a.first == b.first && a.old_end == b.old_end && a.lines == b.lines,
             _ => false,
         }
     }
@@ -95,6 +95,10 @@ impl IndentProjection {
         if let Some(o) = &self.overlay {
             styles.shaping_runs = splice_shaping_runs(styles.shaping_runs, &o.replacement, &o.marked,
                 &o.inserted_style, &range);
+            // Indent measurement only splices shaping. Base paint ranges
+            // have no meaning in the temporary text.
+            styles.paint_runs.clear();
+            styles.align_composition_runs(&o.text);
         }
         Ok(styles)
     }
@@ -159,7 +163,7 @@ mod tests {
     fn assert_composition_lines(source: &str, replaced: Range<usize>, marked: &str, expected: Vec<Range<usize>>) {
         let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap();
         let base = Arc::new(document.projection().clone());
-        let tree = base.text_tree().splice(replaced.clone(), marked).unwrap();
+        let tree = CompositionText::new(&base, replaced.clone(), marked).unwrap();
         let overlay = IndentProjection::composition(base.clone(), tree, replaced, marked, style(16.)).unwrap();
         let actual = (0..overlay.presentation_line_count()).map(|n| overlay.presentation_line_range(n).unwrap()).collect::<Vec<_>>();
         assert_eq!(actual, expected);

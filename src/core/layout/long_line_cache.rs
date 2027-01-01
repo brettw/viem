@@ -13,10 +13,6 @@ pub(crate) struct LongLineCheckpointCache {
 struct Entry {
     checkpoint: LongLineLayoutCheckpoint,
     dependency: Option<Dependency>,
-    /// The view's geometry generation when the checkpoint was known current.
-    /// A later configuration change that left its line's geometry unchanged
-    /// (a paint-only change such as new syntax colors) keeps it valid.
-    geometry_generation: Option<u64>,
 }
 struct Dependency {
     prefix: TextRange,
@@ -53,19 +49,8 @@ impl LongLineCheckpointCache {
     /// rebinding those whose line geometry a later configuration change
     /// (a paint-only change such as new syntax colors) left unchanged.
     pub(crate) fn retain_current_configuration(&mut self, view: &ViewLayout) {
-        self.entries.retain(|_, entry| {
-            let checkpoint = &mut entry.checkpoint;
-            if checkpoint.configuration_generation() != view.configuration_generation()
-                && entry.geometry_generation.is_some_and(|generation| {
-                    let line = checkpoint.hard_line_index;
-                    view.geometry_unchanged_since(generation, &(line..line + 1))
-                })
-            {
-                checkpoint.configuration_generation = view.configuration_generation();
-                entry.geometry_generation = Some(view.geometry_generation());
-            }
-            checkpoint.configuration_generation() == view.configuration_generation()
-        });
+        self.entries
+            .retain(|_, entry| entry.checkpoint.refresh_configuration(view));
     }
     /// Retire the checkpoints of the given hard lines.
     pub(crate) fn retire_lines(&mut self, lines: Range<usize>) {
@@ -99,19 +84,18 @@ impl LongLineCheckpointCache {
         &mut self,
         document: &Document,
         view: &ViewLayout,
-        checkpoint: LongLineLayoutCheckpoint,
+        mut checkpoint: LongLineLayoutCheckpoint,
     ) {
         const MAX_CHECKPOINTS: usize = 256;
+        if !checkpoint.refresh_configuration(view) {
+            return;
+        }
         let dependency = capture_dependency(document, &checkpoint);
-        let geometry_generation = (checkpoint.configuration_generation()
-            == view.configuration_generation())
-        .then(|| view.geometry_generation());
         self.entries.insert(
             checkpoint.next_text_offset(),
             Entry {
                 checkpoint,
                 dependency,
-                geometry_generation,
             },
         );
         while self.entries.len() > MAX_CHECKPOINTS {
@@ -168,9 +152,7 @@ impl LongLineCheckpointCache {
             checkpoint.document_revision = map.target_revision();
             checkpoint.hard_line_range.end = end;
             dependency.prefix = prefix;
-            if entry.geometry_generation.is_some() {
-                entry.geometry_generation = Some(view.geometry_generation());
-            }
+            checkpoint.geometry_generation = view.geometry_generation();
             true
         });
     }
