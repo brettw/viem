@@ -4,9 +4,10 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::document::HardLineSnapshot;
+use crate::document::{Grapheme, HardLineSnapshot};
 
 use super::delimiter_match::{find_delimiter, DelimiterSearch, MatchRules};
+use super::options::KeywordSet;
 use super::text::{is_east_asian_sentence_terminator, is_sentence_closer, is_sentence_terminator};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,39 +84,22 @@ pub(super) fn resolve_document_text_object(
     cursor: usize,
     object: TextObject,
     count: usize,
-    keywords: &super::options::KeywordSet,
+    keywords: &KeywordSet,
     rules: MatchRules,
 ) -> Result<Range<usize>, TextObjectError> {
-    let local = matches!(object.kind, TextObjectKind::Quote(_))
-        || (object.kind == TextObjectKind::Paragraph && document.format().is_markdown());
-    if !local {
-        // These resolvers still scan the flat text; the snapshot (and history)
-        // must not retain a copy of it.
+    let lines = document.hard_line_snapshot();
+    if object.kind != TextObjectKind::Paragraph || !document.format().is_markdown() {
         return resolve_text_object_with_keywords(
-            &document.projection().scan_text(),
-            &document.hard_line_snapshot(),
+            || document.projection().scan_text(),
+            &lines,
             cursor,
             object,
             count,
-            Some(keywords),
+            keywords,
             rules,
         );
     }
-    if count == 0 {
-        return Err(TextObjectError::ZeroCount);
-    }
-    let lines = document.hard_line_snapshot();
-    if cursor > lines.text_length() {
-        return Err(TextObjectError::CursorOutOfBounds(cursor));
-    }
-    if !lines.is_text_grapheme_boundary(cursor) {
-        return Err(TextObjectError::CursorNotGraphemeBoundary(cursor));
-    }
-    if let TextObjectKind::Quote(kind) = object.kind {
-        let range = resolve_quote(&lines, cursor, object.scope, count, kind)
-            .ok_or(TextObjectError::NotFound)?;
-        return validate_result(range, |at| lines.is_text_grapheme_boundary(at));
-    }
+    validate_cursor(&lines, cursor, count)?;
     let mut range = document
         .paragraph_range_at(cursor)
         .map_err(|_| TextObjectError::NotFound)?;
@@ -148,83 +132,60 @@ pub fn resolve_text_object(
     count: usize,
 ) -> Result<Range<usize>, TextObjectError> {
     resolve_text_object_with_keywords(
-        text,
+        || text,
         lines,
         cursor,
         object,
         count,
-        None,
+        &KeywordSet::default(),
         MatchRules::default(),
     )
 }
 
-fn resolve_text_object_with_keywords(
-    text: &str,
+fn resolve_text_object_with_keywords<S: std::ops::Deref<Target = str>>(
+    text: impl FnOnce() -> S,
     lines: &HardLineSnapshot,
     cursor: usize,
     object: TextObject,
     count: usize,
-    keywords: Option<&super::options::KeywordSet>,
+    keywords: &KeywordSet,
     rules: MatchRules,
 ) -> Result<Range<usize>, TextObjectError> {
+    validate_cursor(lines, cursor, count)?;
+    let range = match object.kind {
+        TextObjectKind::Word | TextObjectKind::BigWord => resolve_word(
+            lines,
+            cursor,
+            object.scope,
+            count,
+            object.kind == TextObjectKind::BigWord,
+            keywords,
+        ),
+        TextObjectKind::Sentence => resolve_sentence(lines, cursor, object.scope, count),
+        TextObjectKind::Paragraph => resolve_paragraph(lines, cursor, object.scope, count),
+        TextObjectKind::Quote(kind) => resolve_quote(lines, cursor, object.scope, count, kind),
+        // Nested delimiters and tags may require the full projection.
+        TextObjectKind::Pair(kind) => {
+            resolve_pair(&text(), lines, cursor, object.scope, count, kind, rules)
+        }
+        TextObjectKind::Tag => resolve_tag_block(&text(), cursor, object.scope, count),
+    }
+    .ok_or(TextObjectError::NotFound)?;
+    validate_result(range, |at| lines.is_text_grapheme_boundary(at))
+}
+
+fn validate_cursor(
+    lines: &HardLineSnapshot,
+    cursor: usize,
+    count: usize,
+) -> Result<(), TextObjectError> {
     if count == 0 {
         return Err(TextObjectError::ZeroCount);
     }
-    validate_cursor(text, cursor)?;
-    let range = match object.kind {
-        TextObjectKind::Word | TextObjectKind::BigWord => {
-            let line = lines
-                .line_at_offset(cursor)
-                .ok()
-                .map(|line| line.content_range());
-            let on_space = text[cursor..]
-                .graphemes(true)
-                .next()
-                .is_none_or(|g| g.chars().all(char::is_whitespace));
-            if count == 1 && on_space {
-                line.and_then(|line| {
-                    if line.is_empty() {
-                        Some(line)
-                    } else {
-                        resolve_word(
-                            &text[line.clone()],
-                            cursor.min(line.end) - line.start,
-                            object.scope,
-                            count,
-                            object.kind == TextObjectKind::BigWord,
-                            keywords,
-                        )
-                        .map(|range| range.start + line.start..range.end + line.start)
-                    }
-                })
-            } else {
-                resolve_word(
-                    text,
-                    cursor,
-                    object.scope,
-                    count,
-                    object.kind == TextObjectKind::BigWord,
-                    keywords,
-                )
-            }
-        }
-        TextObjectKind::Sentence => resolve_sentence(text, lines, cursor, object.scope, count),
-        TextObjectKind::Paragraph => resolve_paragraph(text, lines, cursor, object.scope, count),
-        TextObjectKind::Quote(kind) => resolve_quote(lines, cursor, object.scope, count, kind),
-        TextObjectKind::Pair(kind) => {
-            resolve_pair(text, lines, cursor, object.scope, count, kind, rules)
-        }
-        TextObjectKind::Tag => resolve_tag_block(text, cursor, object.scope, count),
-    }
-    .ok_or(TextObjectError::NotFound)?;
-    validate_result(range, |at| is_grapheme_boundary(text, at))
-}
-
-fn validate_cursor(text: &str, cursor: usize) -> Result<(), TextObjectError> {
-    if cursor > text.len() {
+    if cursor > lines.text_length() {
         return Err(TextObjectError::CursorOutOfBounds(cursor));
     }
-    if !is_grapheme_boundary(text, cursor) {
+    if !lines.is_text_grapheme_boundary(cursor) {
         return Err(TextObjectError::CursorNotGraphemeBoundary(cursor));
     }
     Ok(())
@@ -257,29 +218,21 @@ enum WordClass {
     Punctuation,
 }
 
-fn word_class(
-    grapheme: &str,
-    big: bool,
-    keywords: Option<&super::options::KeywordSet>,
-) -> WordClass {
-    if grapheme.chars().all(char::is_whitespace) {
+fn word_class(item: &Grapheme<'_>, big: bool, keywords: &KeywordSet) -> WordClass {
+    let ch = item.first;
+    // A space with combining marks is not all whitespace. CRLF is the only
+    // whitespace cluster containing more than one scalar.
+    if ch.is_whitespace() && (item.range.len() == ch.len_utf8() || item.matches("\r\n")) {
         WordClass::Space
-    } else if big
-        || grapheme.chars().next().is_some_and(|ch| {
-            keywords.map_or_else(
-                || ch.is_alphanumeric() || ch == '_',
-                |keywords| keywords.contains(ch),
-            )
-        })
-    {
+    } else if big || keywords.contains(ch) {
         WordClass::Keyword
     } else {
         WordClass::Punctuation
     }
 }
 
-/// Pointer word selection visits only the hit word, not the entire document
-/// or hard line. A line's trailing boundary selects its final word.
+/// Pointer word selection stays on the hit line and respects logical item
+/// boundaries. A line's trailing boundary selects its final word.
 pub(super) fn pointer_word_range(lines: &HardLineSnapshot, offset: usize) -> Option<Range<usize>> {
     let line = lines.line_at_offset(offset).ok()?.content_range();
     if line.is_empty() {
@@ -290,333 +243,290 @@ pub(super) fn pointer_word_range(lines: &HardLineSnapshot, offset: usize) -> Opt
     } else {
         offset
     };
-    let class_at = |at| {
-        let range = lines.grapheme_range_at(at)?;
-        Some(word_class(&lines.slice_utf8(range).ok()?, false, None))
-    };
-    let class = class_at(at)?;
-    let mut start = at;
-    while start > line.start {
-        let previous = lines.previous_grapheme_boundary(start)?;
-        if class_at(previous)? != class {
-            break;
-        }
-        start = previous;
-    }
-    let mut end = lines.next_grapheme_boundary(at)?;
-    while end < line.end && class_at(end)? == class {
-        end = lines.next_grapheme_boundary(end)?;
-    }
-    Some(start..end)
-}
-
-#[derive(Clone, Debug)]
-struct WordRun {
-    range: Range<usize>,
-    class: WordClass,
+    word_range(
+        lines.logical_graphemes(at, line.start),
+        lines.logical_graphemes(at, line.end),
+        TextObjectScope::Inner,
+        1,
+        false,
+        &KeywordSet::default(),
+    )
 }
 
 fn resolve_word(
-    text: &str,
+    lines: &HardLineSnapshot,
     cursor: usize,
     scope: TextObjectScope,
     count: usize,
     big: bool,
-    keywords: Option<&super::options::KeywordSet>,
+    keywords: &KeywordSet,
 ) -> Option<Range<usize>> {
-    let runs = word_runs(text, big, keywords);
-    if runs.is_empty() {
-        return None;
-    }
-    let current = run_at_cursor(&runs, cursor, text.len())?;
-    if runs[current].class == WordClass::Space {
-        return resolve_word_from_space(&runs, current, scope, count);
-    }
-    let mut last = current;
-    for _ in 1..count {
-        last = next_nonspace(&runs, last + 1)?;
-    }
-    let start = runs[current].range.start;
-    let end = runs[last].range.end;
-    if scope == TextObjectScope::Inner {
-        return Some(start..end);
-    }
-    if let Some(after) = runs
-        .get(last + 1)
-        .filter(|run| run.class == WordClass::Space)
+    let mut bounds = 0..lines.text_length();
+    // A single word on whitespace must leave adjacent line breaks intact.
+    if count == 1
+        && lines
+            .text_graphemes(cursor, bounds.end)
+            .next()
+            .is_none_or(|item| word_class(&item, big, keywords) == WordClass::Space)
     {
-        Some(start..after.range.end)
-    } else if current > 0 && runs[current - 1].class == WordClass::Space {
-        Some(runs[current - 1].range.start..end)
-    } else {
-        Some(start..end)
+        bounds = lines.line_at_offset(cursor).ok()?.content_range();
+        if bounds.is_empty() {
+            return Some(bounds);
+        }
     }
+    let at = if cursor == bounds.end {
+        lines.previous_text_grapheme_boundary(cursor)?
+    } else {
+        cursor
+    };
+    word_range(
+        lines.text_graphemes(at, bounds.start),
+        lines.text_graphemes(at, bounds.end),
+        scope,
+        count,
+        big,
+        keywords,
+    )
 }
 
-fn resolve_word_from_space(
-    runs: &[WordRun],
-    current: usize,
+/// Keep just one lookahead grapheme on each side, even when the neighboring
+/// run extends to the other end of the document.
+fn word_range<'a>(
+    before: impl Iterator<Item = Grapheme<'a>>,
+    mut after: impl Iterator<Item = Grapheme<'a>>,
     scope: TextObjectScope,
     count: usize,
+    big: bool,
+    keywords: &KeywordSet,
 ) -> Option<Range<usize>> {
-    if scope == TextObjectScope::Inner && count == 1 {
-        return Some(runs[current].range.clone());
-    }
-    if let Some(first_word) = next_nonspace(runs, current + 1) {
-        let mut last = first_word;
-        for _ in 1..count {
-            last = next_nonspace(runs, last + 1)?;
+    let class = |item: &Grapheme<'_>| word_class(item, big, keywords);
+    let mut before = before.map(|g| (g.range.start, class(&g))).peekable();
+    let hit = after.next()?;
+    let first = class(&hit);
+    let mut after = after.map(|g| (g.range.end, class(&g))).peekable();
+    let mut start = take_run(&mut before, first).unwrap_or(hit.range.start);
+    let mut end = take_run(&mut after, first).unwrap_or(hit.range.end);
+    if first == WordClass::Space {
+        if scope == TextObjectScope::Inner && count == 1 {
+            return Some(start..end);
         }
-        let mut end = runs[last].range.end;
-        if scope == TextObjectScope::Around {
-            if let Some(after) = runs
-                .get(last + 1)
-                .filter(|run| run.class == WordClass::Space)
-            {
-                end = after.range.end;
-            }
-        }
-        return Some(runs[current].range.start..end);
-    }
-    let previous = (0..current)
-        .rev()
-        .find(|index| runs[*index].class != WordClass::Space)?;
-    Some(runs[previous].range.start..runs[current].range.end)
-}
-
-fn word_runs(text: &str, big: bool, keywords: Option<&super::options::KeywordSet>) -> Vec<WordRun> {
-    let mut result: Vec<WordRun> = Vec::new();
-    for (start, grapheme) in text.grapheme_indices(true) {
-        let end = start + grapheme.len();
-        let class = word_class(grapheme, big, keywords);
-        if let Some(last) = result.last_mut().filter(|last| last.class == class) {
-            last.range.end = end;
-        } else {
-            result.push(WordRun {
-                range: start..end,
-                class,
-            });
+        if after.peek().is_none() {
+            let previous = before.peek()?.1;
+            return Some(take_run(&mut before, previous)?..end);
         }
     }
-    result
-}
-
-fn run_at_cursor(runs: &[WordRun], cursor: usize, text_len: usize) -> Option<usize> {
-    if cursor == text_len {
-        return runs.len().checked_sub(1);
+    let selected = usize::from(first != WordClass::Space);
+    for _ in selected..count {
+        take_run(&mut after, WordClass::Space);
+        let next = after.peek()?.1;
+        end = take_run(&mut after, next)?;
     }
-    runs.iter()
-        .position(|run| run.range.start <= cursor && cursor < run.range.end)
+    if scope == TextObjectScope::Around {
+        if let Some(trailing) = take_run(&mut after, WordClass::Space) {
+            end = trailing;
+        } else if first != WordClass::Space {
+            start = take_run(&mut before, WordClass::Space).unwrap_or(start);
+        }
+    }
+    Some(start..end)
 }
 
-fn next_nonspace(runs: &[WordRun], from: usize) -> Option<usize> {
-    (from..runs.len()).find(|index| runs[*index].class != WordClass::Space)
+fn take_run(
+    items: &mut std::iter::Peekable<impl Iterator<Item = (usize, WordClass)>>,
+    class: WordClass,
+) -> Option<usize> {
+    let mut edge = None;
+    while let Some((at, _)) = items.next_if(|(_, next)| *next == class) {
+        edge = Some(at);
+    }
+    edge
 }
 
-#[derive(Clone, Debug)]
-struct ParagraphSpan {
-    content: Range<usize>,
-    before: Range<usize>,
-    after: Range<usize>,
+/// Walk scalar-aligned fragments without copying a long hard line.
+fn characters(
+    lines: &HardLineSnapshot,
+    range: Range<usize>,
+) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut at = range.start;
+    std::iter::from_fn(move || {
+        if at == range.end {
+            return None;
+        }
+        let start = at;
+        let chunk = lines.byte_chunk_at(start);
+        at += chunk.len().min(range.end - start);
+        let text = std::str::from_utf8(&chunk[..at - start]).expect("scalar-aligned text");
+        Some(text.char_indices().map(move |(i, ch)| (start + i, ch)))
+    })
+    .flatten()
+}
+
+fn is_blank_line(lines: &HardLineSnapshot, index: usize) -> bool {
+    let content = lines.line(index).unwrap().content_range();
+    // Literal LF in a forced-Mac hard line is content, not a paragraph break.
+    characters(lines, content).all(|(_, ch)| ch != '\n' && ch.is_whitespace())
+}
+
+/// Start in the cursor's paragraph or the next one. With only whitespace
+/// remaining, fall back to the last object before the cursor.
+fn paragraph_spans(
+    lines: &HardLineSnapshot,
+    cursor: usize,
+    kind: TextObjectKind,
+) -> Option<impl Iterator<Item = Range<usize>> + '_> {
+    let current = lines.line_at_offset(cursor).ok()?.index();
+    let limit = lines.line_count();
+    let mut index = (current..limit).chain((0..current).rev()).find(|&i| {
+        let content = lines.line(i).unwrap().content_range();
+        characters(lines, content)
+            .any(|(_, ch)| !ch.is_whitespace() || (kind == TextObjectKind::Paragraph && ch == '\n'))
+    })?;
+    while index > 0 && !is_blank_line(lines, index - 1) {
+        index -= 1;
+    }
+    Some(std::iter::from_fn(move || {
+        index = (index..limit).find(|&i| !is_blank_line(lines, i))?;
+        let start = lines.line(index)?.content_range().start;
+        index += 1;
+        while index < limit && !is_blank_line(lines, index) {
+            index += 1;
+        }
+        Some(start..lines.line(index - 1)?.content_range().end)
+    }))
 }
 
 fn resolve_paragraph(
-    text: &str,
     lines: &HardLineSnapshot,
     cursor: usize,
     scope: TextObjectScope,
     count: usize,
 ) -> Option<Range<usize>> {
-    let paragraphs = paragraph_spans(text, lines);
-    let ranges: Vec<_> = paragraphs
-        .iter()
-        .map(|paragraph| paragraph.content.clone())
-        .collect();
-    let first = object_at_or_after(&ranges, cursor)?;
-    let last = first.checked_add(count - 1)?;
-    let last_paragraph = paragraphs.get(last)?;
-    let first_paragraph = &paragraphs[first];
-    if scope == TextObjectScope::Inner {
-        return Some(first_paragraph.content.start..last_paragraph.content.end);
+    let mut paragraphs = paragraph_spans(lines, cursor, TextObjectKind::Paragraph)?;
+    let mut range = paragraphs.next()?;
+    if range.end <= cursor {
+        range = paragraphs.next().unwrap_or(range);
     }
-    if !last_paragraph.after.is_empty() {
-        Some(first_paragraph.content.start..last_paragraph.after.end)
-    } else if !first_paragraph.before.is_empty() {
-        Some(first_paragraph.before.start..last_paragraph.content.end)
-    } else {
-        Some(first_paragraph.content.start..last_paragraph.content.end)
+    for _ in 1..count {
+        range.end = paragraphs.next()?.end;
     }
+    if scope == TextObjectScope::Around {
+        let last = lines.line_at_offset(range.end).ok()?.index();
+        if let Some(next) = (last + 1..lines.line_count()).find(|&i| !is_blank_line(lines, i)) {
+            range.end = lines.line(next)?.content_range().start;
+        } else {
+            let first = lines.line_at_offset(range.start).ok()?.index();
+            if let Some(previous) = (0..first).rev().find(|&i| !is_blank_line(lines, i)) {
+                range.start = lines.line(previous)?.linewise_range().end;
+            }
+        }
+    }
+    Some(range)
 }
 
-fn paragraph_spans(text: &str, hard_lines: &HardLineSnapshot) -> Vec<ParagraphSpan> {
-    #[derive(Clone)]
-    struct Line {
-        start: usize,
-        content_end: usize,
-        blank: bool,
-    }
-    let lines = hard_lines
-        .lines(0..hard_lines.line_count())
-        .expect("the complete authoritative hard-line range is valid")
-        .into_iter()
-        .map(|line| {
-            let content = line.content_range();
-            Line {
-                start: content.start,
-                content_end: content.end,
-                // Preserve the existing whitespace-only paragraph behavior,
-                // but do not mistake a literal LF inside a forced-Mac hard
-                // line for a projected blank-line boundary.
-                blank: text[content]
-                    .chars()
-                    .all(|character| character != '\n' && character.is_whitespace()),
-            }
-        })
-        .collect::<Vec<_>>();
-    let mut raw = Vec::<Range<usize>>::new();
-    let mut line = 0;
-    while line < lines.len() {
-        while line < lines.len() && lines[line].blank {
-            line += 1;
-        }
-        if line == lines.len() {
-            break;
-        }
-        let paragraph_start = lines[line].start;
-        let mut end = lines[line].content_end;
-        while line < lines.len() && !lines[line].blank {
-            end = lines[line].content_end;
-            line += 1;
-        }
-        raw.push(paragraph_start..end);
-    }
-    raw.iter()
-        .enumerate()
-        .map(|(index, content)| {
-            let before_start = index
-                .checked_sub(1)
-                .map(|previous| {
-                    hard_lines
-                        .next_grapheme_boundary(raw[previous].end)
-                        .unwrap_or(raw[previous].end)
-                })
-                .unwrap_or(content.start);
-            let after_end = raw
-                .get(index + 1)
-                .map(|next| next.start)
-                .unwrap_or(content.end);
-            ParagraphSpan {
-                content: content.clone(),
-                before: before_start..content.start,
-                after: content.end..after_end,
-            }
-        })
-        .collect()
+struct Sentence {
+    content: Range<usize>,
+    before: usize,
+    after: usize,
+    paragraph_end: usize,
 }
 
 fn resolve_sentence(
-    text: &str,
     lines: &HardLineSnapshot,
     cursor: usize,
     scope: TextObjectScope,
     count: usize,
 ) -> Option<Range<usize>> {
-    let paragraphs = paragraph_spans(text, lines);
-    let mut sentences = Vec::new();
-    for paragraph in &paragraphs {
-        sentences.extend(sentence_ranges(text, paragraph.content.clone()));
+    let mut sentences = paragraph_spans(lines, cursor, TextObjectKind::Sentence)?
+        .flat_map(|paragraph| sentence_ranges(lines, paragraph, cursor));
+    let mut first = sentences.next()?;
+    while first.content.end <= cursor {
+        let Some(next) = sentences.next() else { break };
+        first = next;
     }
-    let first = object_at_or_after(&sentences, cursor)?;
-    let last = first.checked_add(count - 1)?;
-    let last_range = sentences.get(last)?;
-    let first_range = &sentences[first];
-    if scope == TextObjectScope::Inner {
-        return Some(first_range.start..last_range.end);
+    let mut range = first.content;
+    let mut after = first.after;
+    for _ in 1..count {
+        let last = sentences.next()?;
+        range.end = last.content.end;
+        after = last.after;
     }
-    let paragraph = paragraphs.iter().find(|paragraph| {
-        paragraph.content.start <= first_range.start && first_range.end <= paragraph.content.end
-    })?;
-    let following_boundary = sentences
-        .get(last + 1)
-        .filter(|next| next.start <= paragraph.content.end)
-        .map(|next| next.start)
-        .unwrap_or(paragraph.content.end);
-    if last_range.end < following_boundary {
-        Some(first_range.start..following_boundary)
-    } else {
-        let preceding_boundary = first
-            .checked_sub(1)
-            .and_then(|previous| sentences.get(previous))
-            .filter(|previous| paragraph.content.start <= previous.end)
-            .map(|previous| previous.end)
-            .unwrap_or(paragraph.content.start);
-        Some(preceding_boundary..last_range.end)
+    if scope == TextObjectScope::Around {
+        if range.end < after && after <= first.paragraph_end {
+            range.end = after;
+        } else {
+            range.start = first.before;
+        }
     }
+    Some(range)
 }
 
-fn sentence_ranges(text: &str, paragraph: Range<usize>) -> Vec<Range<usize>> {
-    let mut result = Vec::new();
-    let mut at = skip_whitespace_forward(text, paragraph.start, paragraph.end);
-    while at < paragraph.end {
-        let start = at;
-        let mut end = paragraph.end;
-        while at < paragraph.end {
-            let ch = text[at..].chars().next().unwrap();
-            at += ch.len_utf8();
+/// Rewind to a complete sentence boundary. Leave at least one nonblank
+/// scalar for the forward scan so trailing whitespace can select the last
+/// sentence. A terminator's closing quotes belong to that sentence.
+fn sentence_scan_start(lines: &HardLineSnapshot, paragraph: &Range<usize>, cursor: usize) -> usize {
+    let mut at = cursor.min(paragraph.end);
+    let mut followed_by_space = false;
+    let mut after_closers = at;
+    let mut has_content = false;
+    while at > paragraph.start {
+        let chunk = lines.byte_chunk_before(at);
+        let len = chunk.len().min(at - paragraph.start);
+        let text = std::str::from_utf8(&chunk[chunk.len() - len..]).expect("scalar-aligned text");
+        at -= len;
+        for (i, ch) in text.char_indices().rev() {
+            if has_content
+                && is_sentence_terminator(ch)
+                && (followed_by_space || is_east_asian_sentence_terminator(ch))
+            {
+                return after_closers;
+            }
+            if !is_sentence_closer(ch) {
+                followed_by_space = ch.is_whitespace();
+                after_closers = at + i;
+                has_content |= !ch.is_whitespace();
+            }
+        }
+    }
+    paragraph.start
+}
+
+fn sentence_ranges(
+    lines: &HardLineSnapshot,
+    paragraph: Range<usize>,
+    cursor: usize,
+) -> impl Iterator<Item = Sentence> + '_ {
+    let mut before = sentence_scan_start(lines, &paragraph, cursor);
+    let mut chars = characters(lines, before..paragraph.end).peekable();
+    while chars.next_if(|(_, ch)| ch.is_whitespace()).is_some() {}
+    std::iter::from_fn(move || {
+        let start = chars.peek()?.0;
+        let mut end = start;
+        while let Some((at, ch)) = chars.next() {
+            if !ch.is_whitespace() {
+                end = at + ch.len_utf8();
+            }
             if is_sentence_terminator(ch) {
-                while at < paragraph.end {
-                    let closer = text[at..].chars().next().unwrap();
-                    if !is_sentence_closer(closer) {
-                        break;
-                    }
-                    at += closer.len_utf8();
+                while let Some((at, closer)) = chars.next_if(|(_, c)| is_sentence_closer(*c)) {
+                    end = at + closer.len_utf8();
                 }
-                if at == paragraph.end
-                    || text[at..].chars().next().is_some_and(char::is_whitespace)
-                    || is_east_asian_sentence_terminator(ch)
+                if is_east_asian_sentence_terminator(ch)
+                    || chars.peek().is_none_or(|(_, c)| c.is_whitespace())
                 {
-                    end = at;
                     break;
                 }
             }
         }
-        end = trim_whitespace_end(text, start, end);
-        if start < end {
-            result.push(start..end);
-        }
-        at = skip_whitespace_forward(text, at.max(end), paragraph.end);
-    }
-    result
-}
-
-fn skip_whitespace_forward(text: &str, mut at: usize, end: usize) -> usize {
-    while at < end {
-        let ch = text[at..].chars().next().unwrap();
-        if !ch.is_whitespace() {
-            break;
-        }
-        at += ch.len_utf8();
-    }
-    at
-}
-
-fn trim_whitespace_end(text: &str, start: usize, mut end: usize) -> usize {
-    while start < end {
-        let ch = text[..end].chars().next_back().unwrap();
-        if !ch.is_whitespace() {
-            break;
-        }
-        end -= ch.len_utf8();
-    }
-    end
-}
-
-fn object_at_or_after(objects: &[Range<usize>], cursor: usize) -> Option<usize> {
-    objects
-        .iter()
-        .position(|range| range.start <= cursor && cursor < range.end)
-        .or_else(|| objects.iter().position(|range| cursor <= range.start))
-        .or_else(|| objects.len().checked_sub(1))
+        while chars.next_if(|(_, ch)| ch.is_whitespace()).is_some() {}
+        let after = chars.peek().map_or(paragraph.end, |&(at, _)| at);
+        let sentence = Sentence {
+            content: start..end,
+            before,
+            after,
+            paragraph_end: paragraph.end,
+        };
+        before = end;
+        Some(sentence)
+    })
 }
 
 fn resolve_quote(
@@ -1084,6 +994,105 @@ mod tests {
             Some(TextObjectKind::Pair(PairKind::Braces))
         );
         assert_eq!(TextObjectKind::from_vim_key('x'), None);
+    }
+
+    #[test]
+    fn word_objects_read_only_the_requested_runs_on_a_fragmented_line() {
+        use crate::command::{CommandInterpreter, InputEvent};
+        use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+
+        for size in [
+            FORMATTED_TEXT_BUFFER_BYTES,
+            10 * FORMATTED_TEXT_BUFFER_BYTES,
+        ] {
+            let source = format!("{} alpha.beta next {}", "x".repeat(size), "y".repeat(size));
+            let mut doc = Document::new(&source);
+            for (keys, expected) in [
+                ("yiw", "alpha"),
+                ("yaW", "alpha.beta "),
+                ("y2iw", "alpha."),
+                ("viWy", "alpha.beta"),
+            ] {
+                let mut commands = CommandInterpreter::new();
+                assert!(commands.set_cursor(&doc, size + 3));
+                let ((), work) = measure_document_work(|| {
+                    for key in keys.chars() {
+                        commands.handle(&mut doc, InputEvent::key(key)).unwrap();
+                    }
+                });
+                assert_eq!(commands.register('"').unwrap().text, expected, "{keys}");
+                assert_eq!(work.whole_text_copied_bytes(), 0, "{keys}: {work:?}");
+                assert!(work.command_grapheme_scan_bytes < 128, "{keys}: {work:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn word_classification_crosses_a_leaf_with_custom_keywords() {
+        use crate::document::FORMATTED_TEXT_LEAF_BYTES;
+        let prefix = " ".repeat(FORMATTED_TEXT_LEAF_BYTES - 1);
+        let doc = Document::new(&format!("{prefix}a\u{301}-b \u{301}!"));
+        let keywords = KeywordSet::parse("@,45").unwrap();
+        let word = |at| {
+            let range = resolve_document_text_object(
+                &doc,
+                at,
+                inner(TextObjectKind::Word),
+                1,
+                &keywords,
+                MatchRules::default(),
+            )
+            .unwrap();
+            doc.hard_line_snapshot().slice_utf8(range).unwrap()
+        };
+        assert_eq!(word(prefix.len() + "a\u{301}-".len()), "a\u{301}-b");
+        assert_eq!(word(prefix.len() + "a\u{301}-b".len()), " \u{301}!");
+    }
+
+    #[test]
+    fn counted_prose_objects_cross_paragraphs_without_copying_the_document() {
+        use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+        let flank = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES / 2);
+        let source = format!("{flank}\n\nOne.  Two!\n  \nThree? Four.\n\n{flank}");
+        let doc = Document::new(&source);
+        let cursor = source.find("Two").unwrap() + 1;
+        for (object, expected) in [
+            (inner(TextObjectKind::Sentence), "Two!\n  \nThree?"),
+            (around(TextObjectKind::Sentence), "  Two!\n  \nThree?"),
+            (
+                inner(TextObjectKind::Paragraph),
+                "One.  Two!\n  \nThree? Four.",
+            ),
+            (
+                around(TextObjectKind::Paragraph),
+                "One.  Two!\n  \nThree? Four.\n\n",
+            ),
+        ] {
+            let (range, work) = measure_document_work(|| {
+                resolve_document_text_object(
+                    &doc,
+                    cursor,
+                    object,
+                    2,
+                    &KeywordSet::default(),
+                    MatchRules::default(),
+                )
+            });
+            assert_eq!(selected(&source, range), expected);
+            assert_eq!(work.whole_text_copied_bytes(), 0, "{object:?}: {work:?}");
+        }
+    }
+
+    #[test]
+    fn trailing_blank_lines_fall_back_to_the_last_prose_object() {
+        let text = "First.\n\n  Next. Last!\n \n";
+        for (kind, expected) in [
+            (TextObjectKind::Sentence, " Last!"),
+            (TextObjectKind::Paragraph, "\n  Next. Last!"),
+        ] {
+            let range = resolve_text_object(text, text.len(), around(kind), 1);
+            assert_eq!(selected(text, range), expected);
+        }
     }
 
     #[test]

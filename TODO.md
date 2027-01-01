@@ -6,10 +6,6 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 ## Formatted text
 
-- **Limit text-object reads to the ranges they need.** Start with quotes on
-  the current hard line and words near the cursor in
-  [text_object.rs](src/core/command/text_object.rs). Reserve whole-document
-  scans for objects that require them.
 - **Measure cumulative work on partial ranges.** Extend
   [work_statistics.rs](src/core/document/work_statistics.rs) and locality
   tests to cover partial text copies, repeated tree traversal and source
