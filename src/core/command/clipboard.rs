@@ -6,8 +6,9 @@
 //! requests after a successful turn; neither operation requires retaining a
 //! mutable editor borrow while provider code runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use super::RegisterValue;
 
@@ -725,6 +726,13 @@ pub enum ClipboardTarget {
 }
 
 impl ClipboardTarget {
+    fn index(self) -> usize {
+        match self {
+            Self::Clipboard => 0,
+            Self::Primary => 1,
+        }
+    }
+
     pub fn from_register(name: char) -> Option<Self> {
         match name {
             '+' => Some(Self::Clipboard),
@@ -957,8 +965,9 @@ impl ClipboardWriteRequest {
 /// stale internal register slot.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ClipboardCommandContext {
-    reads: BTreeMap<ClipboardTarget, ClipboardSnapshot>,
-    writable: BTreeSet<ClipboardTarget>,
+    // Dispatch, layout retries and replay clone this context even for ordinary motions.
+    reads: [Option<Arc<ClipboardSnapshot>>; 2],
+    writable: [bool; 2],
 }
 
 impl ClipboardCommandContext {
@@ -967,21 +976,22 @@ impl ClipboardCommandContext {
     }
 
     pub fn with_read(mut self, snapshot: ClipboardSnapshot) -> Self {
-        self.reads.insert(snapshot.target(), snapshot);
+        let index = snapshot.target().index();
+        self.reads[index] = Some(Arc::new(snapshot));
         self
     }
 
     pub fn with_write(mut self, target: ClipboardTarget) -> Self {
-        self.writable.insert(target);
+        self.writable[target.index()] = true;
         self
     }
 
     pub fn read(&self, target: ClipboardTarget) -> Option<&ClipboardSnapshot> {
-        self.reads.get(&target)
+        self.reads[target.index()].as_deref()
     }
 
     pub fn can_write(&self, target: ClipboardTarget) -> bool {
-        self.writable.contains(&target)
+        self.writable[target.index()]
     }
 }
 
@@ -1189,6 +1199,21 @@ mod tests {
                 .kind,
             RegisterKind::Linewise
         );
+    }
+
+    #[test]
+    fn cloned_command_context_shares_immutable_reads() {
+        let target = ClipboardTarget::Clipboard;
+        let context = ClipboardCommandContext::new().with_read(ClipboardSnapshot::new(
+            target,
+            ClipboardGeneration(7),
+            ClipboardContent::from_register(RegisterValue::linewise("contents\n")),
+        ));
+        let retry = context.clone();
+        assert!(std::ptr::eq(
+            context.read(target).unwrap(),
+            retry.read(target).unwrap(),
+        ));
     }
 
     #[test]

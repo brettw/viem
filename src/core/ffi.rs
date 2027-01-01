@@ -7542,7 +7542,6 @@ fn dispatch_event_with_effects(
     clipboard: ClipboardCommandContext,
 ) -> Result<(ViemCoreOutcome, Option<OwnedEffectBatch>), ViemStatus> {
     let view_id = ViewId(view);
-    let effect_clipboard = clipboard.clone();
     let outcome = core
         .handle_with_layout(view_id, event)
         .map_err(core_status)?;
@@ -7550,7 +7549,7 @@ fn dispatch_event_with_effects(
     let effects = OwnedEffectBatch::from_command(
         core.document(),
         core.command_state(view_id).ok_or(ViemStatus::InvalidView)?,
-        &effect_clipboard,
+        &clipboard,
         outcome.command,
     );
     if effects.is_some() {

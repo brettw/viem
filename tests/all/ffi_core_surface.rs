@@ -979,6 +979,37 @@ fn host_context_turns_exchange_clipboards_and_own_raw_ex_effects() {
 }
 
 #[test]
+fn register_effect_captures_both_clipboards_from_the_executing_turn() {
+    let core = create_core(b"a", ViemDocumentOptions::default());
+    let mut provider = Box::new(FakeProviderContext::new(core.handle));
+    let (view, _) = add_test_view(&core, &mut *provider);
+    host_chars(&core, view, ":registers");
+    let entries = [
+        (VIEM_CLIPBOARD_TARGET_CLIPBOARD, "clipboard"),
+        (VIEM_CLIPBOARD_TARGET_PRIMARY, "primary"),
+    ]
+    .map(|(target, text)| ViemClipboardTurnEntry {
+        flags: VIEM_CLIPBOARD_TURN_HAS_READ,
+        target,
+        generation: 1,
+        plain_text: utf8_slice(text.as_bytes()),
+        ..ViemClipboardTurnEntry::default()
+    });
+    let (status, _, effects) = host_key(&core, view, key(VIEM_KEY_ENTER, 0), &entries);
+    assert_eq!(status, ViemStatus::Ok);
+    let batch = copy_effect_batch(effects);
+    assert_eq!(viem_effect_batch_release(effects), ViemStatus::Ok);
+    for (name, text) in [('+', "clipboard"), ('*', "primary")] {
+        let register = batch
+            .ex_registers
+            .iter()
+            .find(|r| r.name == u32::from(name))
+            .unwrap();
+        assert_eq!(batch.text(register.text), text);
+    }
+}
+
+#[test]
 fn ex_info_effects_capture_marks_registers_jumps_and_printed_text() {
     let core = create_core(
         "α one\nβ two\nγ three".as_bytes(),
