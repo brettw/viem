@@ -31,12 +31,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         let Some(mut start) = session.prefix_start() else {
             return Ok(None);
         };
-        let layout = view.composition_layout.as_ref().unwrap_or(&view.layout);
-        let Some(snapshot) = current_snapshot_for_layout(
-            &self.document,
-            layout,
-            inspect_layout_provider(&view.engine),
-        ) else {
+        let presentation = view.inspect_presentation_layout(&self.document);
+        let Some(snapshot) = presentation.current_snapshot else {
             return Ok(None);
         };
         if view.composition_layout.is_some() {

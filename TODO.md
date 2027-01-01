@@ -6,8 +6,13 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 These are the remaining critical components from the original code quality review.
 
-- **Coordinator and C bridge.** [coordinator.rs](src/core/coordinator.rs) and
-  [ffi.rs](src/core/ffi.rs) are about 14,000 and 16,000 lines. Changes to
+- **Avoid copying the clipboard on every keystroke.** Both frontends supply
+  the same clipboard under `+` and `*`. With 1 MiB of plain text on the
+  clipboard, a cursor move allocates 2 MiB more in Rust than with an empty
+  clipboard. Reduce native capture and [bridge](src/core/ffi.rs) decoding
+  costs while preserving distinct targets, write permissions and the exact
+  snapshot used by retries, mappings, autocommands and `:registers`.
+  Measure cursor motion with empty, 1 MiB and 10 MiB clipboards. Changes to
   `ffi.rs` need both native frontends rebuilt and tested.
 - **Layout.** [Simplify the implementation](#simplify-the-implementation).
 

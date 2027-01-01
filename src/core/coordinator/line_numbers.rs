@@ -53,18 +53,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         if !view.commands.number() {
             return Ok(Vec::new());
         }
-        let layout = view.composition_layout.as_ref().unwrap_or(&view.layout);
         let overlay = if view.composition_layout.is_some() {
             self.composition_overlay(id)?
         } else {
             None
         };
-        let snapshot = current_snapshot_for_layout(
-            &self.document,
-            layout,
-            inspect_layout_provider(&view.engine),
-        )
-        .ok_or(LayoutError::NoRows)?;
+        let presentation = view.inspect_presentation_layout(self.view_document(id));
+        let layout = presentation.layout;
+        let snapshot = presentation.current_snapshot.ok_or(LayoutError::NoRows)?;
         let (caret_offset, caret_affinity) = if let Some(overlay) = &overlay {
             (overlay.presentation_caret_offset(), BoundaryAffinity::Downstream)
         } else {

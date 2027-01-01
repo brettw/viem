@@ -94,7 +94,7 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// supplies text, caret and selection geometry to the frontend.
     pub fn whitespace_markers(&self, id: ViewId) -> Result<Vec<WhitespaceMarker>, CoreError> {
         let view = self.views.get(&id).ok_or(CoreError::UnknownView(id))?;
-        let layout = view.composition_layout.as_ref().unwrap_or(&view.layout);
+        let layout = view.presentation_layout();
         let snapshot = layout.snapshot().ok_or(LayoutError::NoRows)?;
         let viewport = LayoutRect {
             x: layout.viewport_left(),

@@ -4626,9 +4626,6 @@ fn summarize_core_outcome(
     outcome: Option<&CoreOutcome>,
 ) -> Result<ViemCoreOutcome, ViemStatus> {
     let command_state = core.command_state(view_id).ok_or(ViemStatus::InvalidView)?;
-    let layout = core
-        .presentation_layout(view_id)
-        .ok_or(ViemStatus::InvalidView)?;
     let mut flags = 0;
     let command_status = if let Some(command) = outcome.and_then(|value| value.command.as_ref()) {
         flags |= VIEM_OUTCOME_HAS_COMMAND;
@@ -4657,30 +4654,15 @@ fn summarize_core_outcome(
     if outcome.is_some_and(|value| !value.composition_changes.is_empty()) {
         flags |= VIEM_OUTCOME_HAS_COMPOSITION_CHANGES;
     }
-    let requirements = core
-        .layout_provider_requirements(view_id)
+    let presentation = core
+        .inspect_presentation_layout(view_id)
         .map_err(core_status)?;
-    let current_snapshot = layout.snapshot().filter(|snapshot| {
-        snapshot.document_revision == core.document().revision()
-            && snapshot.configuration_generation == layout.configuration_generation()
-            && snapshot.measurement_environment_id == requirements.measurement_environment_id
-            && snapshot.metrics_generation == requirements.metrics_generation
-    });
-    let (layout_revision, measurement_environment_id, metrics_generation) =
-        if let Some(snapshot) = current_snapshot {
-            flags |= VIEM_OUTCOME_HAS_LAYOUT;
-            (
-                snapshot.revision.0,
-                snapshot.measurement_environment_id.0,
-                snapshot.metrics_generation.0,
-            )
-        } else {
-            (
-                0,
-                requirements.measurement_environment_id.0,
-                requirements.metrics_generation.0,
-            )
-        };
+    let layout_revision = if let Some(snapshot) = presentation.current_snapshot {
+        flags |= VIEM_OUTCOME_HAS_LAYOUT;
+        snapshot.revision.0
+    } else {
+        0
+    };
     Ok(ViemCoreOutcome {
         command_status,
         mode: mode_to_ffi(
@@ -4693,9 +4675,9 @@ fn summarize_core_outcome(
         view_id: view_id.0,
         cursor_utf8_offset: command_state.cursor() as u64,
         layout_revision,
-        configuration_generation: layout.configuration_generation().0,
-        measurement_environment_id,
-        metrics_generation,
+        configuration_generation: presentation.layout.configuration_generation().0,
+        measurement_environment_id: presentation.requirements.measurement_environment_id.0,
+        metrics_generation: presentation.requirements.metrics_generation.0,
     })
 }
 
@@ -4794,21 +4776,9 @@ fn current_ffi_layout_snapshot(
     core: &Core<CTextMeasurementProvider>,
     view_id: ViewId,
 ) -> Result<&LayoutSnapshot, ViemStatus> {
-    let layout = core
-        .presentation_layout(view_id)
-        .ok_or(ViemStatus::InvalidView)?;
-    let requirements = core
-        .layout_provider_requirements(view_id)
-        .map_err(core_status)?;
-    layout
-        .snapshot()
-        .filter(|snapshot| {
-            snapshot.document_id == core.document().id()
-                && snapshot.document_revision == core.document().revision()
-                && snapshot.configuration_generation == layout.configuration_generation()
-                && snapshot.measurement_environment_id == requirements.measurement_environment_id
-                && snapshot.metrics_generation == requirements.metrics_generation
-        })
+    core.inspect_presentation_layout(view_id)
+        .map_err(core_status)?
+        .current_snapshot
         .ok_or(ViemStatus::LayoutUnavailable)
 }
 

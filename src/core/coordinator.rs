@@ -884,6 +884,29 @@ struct View<P: TextMeasurementProvider> {
     long_line_checkpoints: LongLineCheckpointCache,
 }
 
+/// The displayed layout and the snapshot, if any, valid for this provider sample.
+pub(crate) struct PresentationLayout<'a> {
+    pub layout: &'a ViewLayout,
+    pub requirements: LayoutProviderRequirements,
+    pub current_snapshot: Option<&'a crate::layout::LayoutSnapshot>,
+}
+
+impl<P: TextMeasurementProvider> View<P> {
+    fn presentation_layout(&self) -> &ViewLayout {
+        self.composition_layout.as_ref().unwrap_or(&self.layout)
+    }
+
+    fn inspect_presentation_layout(&self, document: &Document) -> PresentationLayout<'_> {
+        let layout = self.presentation_layout();
+        let requirements = inspect_layout_provider(&self.engine);
+        PresentationLayout {
+            layout,
+            requirements,
+            current_snapshot: current_snapshot_for_layout(document, layout, requirements),
+        }
+    }
+}
+
 trait IntoOwnedIfTranslated<T> {
     fn into_owned_if_translated(self) -> Option<T>;
 }
@@ -2796,23 +2819,29 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     pub fn presentation_layout(&self, view: ViewId) -> Option<&ViewLayout> {
         self.focus_view(view);
-        self.views
-            .get(&view)
-            .map(|view| view.composition_layout.as_ref().unwrap_or(&view.layout))
+        self.views.get(&view).map(View::presentation_layout)
     }
 
-    /// Return the current absolute presentation origin and only those bounds
-    /// proven exact for the current document/configuration/provider identity.
-    pub fn viewport_state(&self, view_id: ViewId) -> Result<ViewportState, CoreError> {
+    pub(crate) fn inspect_presentation_layout(
+        &self,
+        view_id: ViewId,
+    ) -> Result<PresentationLayout<'_>, CoreError> {
         self.focus_view(view_id);
         let view = self
             .views
             .get(&view_id)
             .ok_or(CoreError::UnknownView(view_id))?;
-        let requirements = inspect_layout_provider(&view.engine);
-        let presentation_layout = view.composition_layout.as_ref().unwrap_or(&view.layout);
-        let current_snapshot =
-            current_snapshot_for_layout(&self.document, presentation_layout, requirements);
+        Ok(view.inspect_presentation_layout(&self.document))
+    }
+
+    /// Return the current absolute presentation origin and only those bounds
+    /// proven exact for the current document/configuration/provider identity.
+    pub fn viewport_state(&self, view_id: ViewId) -> Result<ViewportState, CoreError> {
+        let PresentationLayout {
+            layout: presentation_layout,
+            requirements,
+            current_snapshot,
+        } = self.inspect_presentation_layout(view_id)?;
         let snapshot_is_current = current_snapshot.is_some();
         Ok(ViewportState {
             document_id: self.document.id(),

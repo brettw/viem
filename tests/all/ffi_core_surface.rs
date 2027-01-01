@@ -1,6 +1,7 @@
 use viem_core::ffi::*;
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
@@ -80,6 +81,7 @@ struct FakeResponseStorage {
 struct FakeProviderContext {
     core: ViemCoreHandle,
     metrics_generation: u64,
+    metrics_calls: AtomicUsize,
     expected_environment: u64,
     expected_owner: u64,
     shape_calls: usize,
@@ -100,6 +102,7 @@ impl FakeProviderContext {
         Self {
             core,
             metrics_generation: 1,
+            metrics_calls: AtomicUsize::new(0),
             expected_environment: 0xa11c_e001,
             expected_owner: 0xf00d,
             shape_calls: 0,
@@ -165,7 +168,9 @@ struct BlockingProviderContext {
 
 unsafe extern "C" fn fake_metrics_generation(context: *mut c_void) -> u64 {
     // SAFETY: Tests keep the boxed context alive until after view removal.
-    unsafe { (*(context as *mut FakeProviderContext)).metrics_generation }
+    let context = unsafe { &*context.cast::<FakeProviderContext>() };
+    context.metrics_calls.fetch_add(1, Ordering::Relaxed);
+    context.metrics_generation
 }
 
 unsafe extern "C" fn blocking_metrics_generation(context: *mut c_void) -> u64 {
@@ -2151,6 +2156,47 @@ fn zoom_reflows_only_a_bounded_viewport_of_a_large_document() {
 }
 
 #[test]
+fn stale_metrics_retire_layout_across_view_queries_with_one_provider_read_each() {
+    let core = create_core(b"a", ViemDocumentOptions::default());
+    let mut context = Box::new(FakeProviderContext::new(core.handle));
+    let (view, mut outcome) = add_test_view(&core, &mut *context);
+    assert_ne!(outcome.flags & VIEM_OUTCOME_HAS_LAYOUT, 0);
+
+    context.metrics_generation += 1;
+    context.metrics_calls.store(0, Ordering::Relaxed);
+    assert_eq!(
+        unsafe { viem_core_view_state(core.handle, view, &mut outcome) },
+        ViemStatus::Ok
+    );
+    assert_eq!(context.metrics_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(outcome.flags & VIEM_OUTCOME_HAS_LAYOUT, 0);
+    assert_eq!(outcome.layout_revision, 0);
+    assert_eq!(outcome.metrics_generation, context.metrics_generation);
+    assert_eq!(
+        outcome.measurement_environment_id,
+        context.expected_environment
+    );
+
+    let mut viewport = ViemViewportState::default();
+    assert_eq!(
+        unsafe { viem_core_view_viewport_state(core.handle, view, &mut viewport) },
+        ViemStatus::Ok
+    );
+    assert_eq!(context.metrics_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(viewport.flags & VIEM_VIEWPORT_STATE_HAS_LAYOUT, 0);
+    assert_eq!(viewport.layout_revision, 0);
+    assert_eq!(viewport.metrics_generation, outcome.metrics_generation);
+
+    let mut info = ViemLayoutSnapshotInfo::default();
+    assert_eq!(
+        unsafe { viem_core_view_layout_snapshot_info(core.handle, view, &mut info) },
+        ViemStatus::LayoutUnavailable
+    );
+    assert_eq!(context.metrics_calls.load(Ordering::Relaxed), 3);
+    assert_eq!(viem_core_view_remove(core.handle, view), ViemStatus::Ok);
+}
+
+#[test]
 fn layout_snapshot_export_geometry_hit_testing_and_pointer_placement_are_revision_bound() {
     let core = create_core(b"abc\nfi", ViemDocumentOptions::default());
     let mut context = Box::new(FakeProviderContext::new(core.handle));
@@ -4090,6 +4136,22 @@ fn composition_overlay_reads_are_exact_revision_tagged_and_source_nonmutating() 
         b"hello",
         "queryable marked text remains a disposable projection"
     );
+
+    let mut layout = ViemLayoutSnapshotInfo::default();
+    assert_eq!(
+        unsafe { viem_core_view_layout_snapshot_info(core.handle, view, &mut layout) },
+        ViemStatus::Ok
+    );
+    assert_eq!(layout.cluster_count, 4, "the displayed text is hé界o");
+    assert_ne!(outcome.flags & VIEM_OUTCOME_HAS_LAYOUT, 0);
+    assert_eq!(outcome.layout_revision, layout.identity.layout_revision);
+    let mut viewport = ViemViewportState::default();
+    assert_eq!(
+        unsafe { viem_core_view_viewport_state(core.handle, view, &mut viewport) },
+        ViemStatus::Ok
+    );
+    assert_ne!(viewport.flags & VIEM_VIEWPORT_STATE_HAS_LAYOUT, 0);
+    assert_eq!(viewport.layout_revision, layout.identity.layout_revision);
 
     let mut info = ViemCompositionOverlayInfo::default();
     assert_eq!(

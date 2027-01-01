@@ -10,6 +10,24 @@ use crate::layout::MockTextMeasurementProvider;
 
 type Editor = Core<MockTextMeasurementProvider>;
 
+#[test]
+fn presentation_rejects_a_snapshot_from_another_document_at_the_same_revision() {
+    let mut core = Core::new(Document::new("a"));
+    let id = core.add_view(MockTextMeasurementProvider::new(), 200., 100.);
+    let view = &core.views[&id];
+    let other = Document::new("b");
+    assert_eq!(core.document.revision(), other.revision());
+    assert_ne!(core.document.id(), other.id());
+    assert!(view
+        .inspect_presentation_layout(&core.document)
+        .current_snapshot
+        .is_some());
+    assert!(view
+        .inspect_presentation_layout(&other)
+        .current_snapshot
+        .is_none());
+}
+
 fn text_buffer_with_diff_view() -> (Editor, ViewId, ViewId) {
     let document = Document::from_bytes(
         b"first line\nsecond line\n".to_vec(),
