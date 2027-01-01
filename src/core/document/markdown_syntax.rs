@@ -317,7 +317,10 @@ pub(super) fn autolink(text: &str, at: usize, end: usize) -> Option<(usize, Stri
             break;
         }
         let value = &tail[..length];
-        let host = value.strip_prefix("http://").or_else(|| value.strip_prefix("https://")).unwrap_or(value).split('/').next()?;
+        // A port, query or fragment can follow the domain without a slash.
+        // Its punctuation cannot supply a domain label or invalidate one.
+        let address = value.strip_prefix("http://").or_else(|| value.strip_prefix("https://")).unwrap_or(value);
+        let host = address.split([':', '/', '?', '#']).next()?;
         let labels: Vec<_> = host.split('.').collect();
         if labels.len() < 2 || labels.iter().rev().take(2).any(|label| label.is_empty() || label.contains('_')) { return None; }
         return Some((at + length, if value.starts_with("www.") { format!("http://{value}") } else { value.to_owned() }));

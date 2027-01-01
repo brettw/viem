@@ -430,6 +430,38 @@ pub(super) fn plain_label(source: &str) -> String {
     result
 }
 
+/// The inline parser has already bounded the link by its cell, emphasis or
+/// paragraph. Recheck just those literal source bytes. A scan of the physical
+/// line could include a closing delimiter or even the next table cell.
+pub(super) fn projected_bare_autolink(
+    projection: &FormattedDocument,
+    input: &NormalizedText,
+    range: &Range<usize>,
+) -> Option<(Range<usize>, String)> {
+    if projection
+        .inline_references_for_region(range)
+        .iter()
+        .any(|reference| reference.range == *range)
+    {
+        return None;
+    }
+    let source = projection.source_range(range.clone())?;
+    let start = input.unit_with_source_start(source.start)?.normalized.start;
+    let end = start.checked_add(range.len())?;
+    let raw = input.text.get(start..end)?;
+    if input.source_at(end) != source.end
+        || !projection
+            .text_tree()
+            .subrope(range.clone())
+            .ok()?
+            .content_eq_str(raw)
+    {
+        return None;
+    }
+    let (finish, destination) = super::markdown_syntax::autolink(raw, 0, raw.len())?;
+    (finish == raw.len()).then_some((source, destination))
+}
+
 impl Document {
     pub(crate) fn link_typing_end(&self, link: &LinkSnapshot) -> Result<usize, DocumentError> {
         Ok(link.range.end)
@@ -550,8 +582,8 @@ impl Document {
                 destination_source: link.destination_range.as_ref().and_then(source_range),
             }));
         }
-        // Passive HTML and autolinks remain navigable. Inline Markdown editing
-        // requires explicit delimiters, so these retain a read-only popup.
+        // Passive HTML and angle links take precedence over a bare address
+        // that happens to be their label.
         let Some(raw) = self
             .projection()
             .source_insertion_point(point.offset(), true)
@@ -591,39 +623,23 @@ impl Document {
                 }
             }
         }
-        if destination.is_none() {
-            for (start, _) in input
-                .text
-                .char_indices()
-                .take_while(|(start, _)| *start <= at)
-            {
-                if let Some((end, value)) =
-                    super::markdown_syntax::autolink(&input.text, start, input.text.len())
-                {
-                    if start <= at && at < end {
-                        destination = Some(value);
-                        autolink_range = source_range(&(start..end));
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(destination.map(|destination| LinkSnapshot {
+        let destination = if let Some(destination) = destination {
+            destination
+        } else {
+            let Some((source, value)) =
+                projected_bare_autolink(self.projection(), &input, &span.range)
+            else {
+                return Ok(None);
+            };
+            autolink_range = Some(source);
+            value
+        };
+        // The visible label is already projected. Parsing it again would
+        // decode literal entities and emphasis characters inside URLs.
+        let text = self.formatted_slice(span.range.clone())?;
+        Ok(Some(LinkSnapshot {
             range: span.range.clone(),
-            text: if autolink_range.is_some() {
-                plain_label(
-                    &self
-                        .projection()
-                        .text_tree()
-                        .slice(span.range.clone())
-                        .unwrap_or_default(),
-                )
-            } else {
-                self.projection()
-                    .text_tree()
-                    .slice(span.range.clone())
-                    .unwrap_or_default()
-            },
+            text,
             destination,
             editable: autolink_range.is_some(),
             source: autolink_range.clone().unwrap_or(first..last),
@@ -947,6 +963,17 @@ impl Document {
                 link.editable && link.destination_source.is_none() && range.end <= link.range.end
             })
             .ok_or(DocumentError::UnsupportedFormatting)?;
+        let patch = self.canonical_autolink_patch(&link, plain)?;
+        let prepared =
+            self.prepare_text_edits_with_patch_policy(Vec::new(), Some(vec![patch]), true)?;
+        Ok((prepared, range))
+    }
+
+    fn canonical_autolink_patch(
+        &self,
+        link: &LinkSnapshot,
+        plain: bool,
+    ) -> Result<SourcePatch, DocumentError> {
         let source = self
             .state()
             .source
@@ -983,12 +1010,259 @@ impl Document {
             }
         }
         let Some(replacement) = explicit else {
-            return Err(DocumentError::VerificationFailed.into());
+            return Err(DocumentError::VerificationFailed);
         };
-        let patch = SourcePatch::primary(link.source.clone(), replacement);
-        let prepared =
-            self.prepare_text_edits_with_patch_policy(Vec::new(), Some(vec![patch]), true)?;
-        Ok((prepared, range))
+        Ok(SourcePatch::primary(link.source.clone(), replacement))
+    }
+
+    /// If the source prefix scan ended inside a URL, use its indexed
+    /// bounds. Only literal link text can replace the missing prefix.
+    pub(super) fn literal_url_prefix(
+        &self,
+        source_at: usize,
+    ) -> Result<Option<String>, DocumentError> {
+        let Ok(point) = self.projection().map_source_boundary(
+            self.revision(),
+            source_at,
+            BoundaryAffinity::Upstream,
+        ) else {
+            return Ok(None);
+        };
+        let at = point.formatted_offset;
+        let Some(link) = self
+            .link_at_boundary(at, BoundaryAffinity::Upstream)?
+            .filter(|link| {
+                link.editable
+                    && link.destination_source.is_none()
+                    && source_at > link.source.start
+                    && source_at <= link.source.end
+            })
+        else {
+            return Ok(None);
+        };
+        if !self.is_bare_autolink(&link)? && source_at == link.source.end {
+            return Ok(None);
+        }
+        Ok(Some(self.formatted_slice(link.range.start..at)?))
+    }
+
+    /// Find a URL that can absorb source at this boundary, including
+    /// across a short run of punctuation trimmed by the GFM parser.
+    fn url_before(
+        &self,
+        at: usize,
+        source_at: usize,
+    ) -> Result<Option<(LinkSnapshot, String)>, DocumentError> {
+        const MAX_PUNCTUATION_BYTES: usize = 128;
+        let Some(span) = self
+            .projection()
+            .style_spans_for_region(&(at.saturating_sub(MAX_PUNCTUATION_BYTES)..at))
+            .into_iter()
+            .filter(|span| {
+                matches!(&span.application, StyleApplication::Automatic(id) if id.0 == "Link")
+                    && span.range.end <= at
+            })
+            .max_by_key(|span| span.range.end)
+        else {
+            return Ok(None);
+        };
+        let tail = self.formatted_slice(span.range.end..at)?;
+        if !tail.bytes().all(|byte| byte.is_ascii_punctuation()) {
+            return Ok(None);
+        }
+        let Some(link) = self
+            .link_snapshot_at(self.text_point(span.range.start)?)?
+            .filter(|link| link.editable && link.destination_source.is_none())
+        else {
+            return Ok(None);
+        };
+        let adjacent = if self.is_bare_autolink(&link)? {
+            !link.destination.starts_with("mailto:")
+                && link.source.end + self.encoding().encoded_text_len(&tail) == source_at
+        } else {
+            tail.is_empty() && source_at + self.encoding().encoded_text_len(">") == link.source.end
+        };
+        Ok(adjacent.then_some((link, tail)))
+    }
+
+    /// Whitespace exposed by deletion and literal-next input can require
+    /// character references independently of ordinary text translation.
+    pub(super) fn protect_url_before_reference(
+        &self,
+        at: usize,
+        patch: SourcePatch,
+        patches: &mut Vec<SourcePatch>,
+    ) -> Result<(), DocumentError> {
+        if let Some((link, _)) = self.url_before(at, patch.range().start)? {
+            if link.source.end <= patch.range().start {
+                return self.delimit_url(&link, patch.range(), patch.replacement(), patches);
+            }
+        }
+        patches.push(patch);
+        Ok(())
+    }
+
+    fn url_adjacent_prose(
+        &self,
+        source_at: usize,
+        text: &str,
+        prefix: &str,
+    ) -> Result<String, DocumentError> {
+        if self.markdown_cell_at_source(source_at).is_some() {
+            return Ok(self.table_literal_text_after(Some(prefix), text));
+        }
+        self.escape_markdown_with_prefix(source_at, text, Some(prefix))
+    }
+
+    /// A bare URL can absorb trailing punctuation and even the escapes
+    /// required by the containing paragraph or table. Check the translated
+    /// spelling where it touches the actual source of an automatic link.
+    pub(super) fn repair_markdown_url_boundary(
+        &self,
+        edit: &TextEdit,
+        affinity: Option<BoundaryAffinity>,
+        patches: &mut Vec<SourcePatch>,
+    ) -> Result<(), DocumentError> {
+        let [patch] = patches.as_mut_slice() else {
+            return Ok(());
+        };
+        let at = edit.range.start;
+        let source = patch.range();
+        let text = edit.replacement.as_str();
+        let Some((mut link, mut tail)) = self.url_before(at, source.start)? else {
+            return Ok(());
+        };
+        if source.start < link.source.end {
+            // At a line edge there may be no following contributor. Downstream
+            // typing still belongs after the hidden '>' of an angle link.
+            if edit.range.is_empty()
+                && source.is_empty()
+                && affinity != Some(BoundaryAffinity::Upstream)
+            {
+                let end = link.source.end;
+                let mut syntax = self.url_adjacent_prose(end, text, ">")?;
+                if syntax.ends_with([' ', '\t']) && end < self.source_byte_len() {
+                    let trimmed = syntax.trim_end_matches([' ', '\t']).len();
+                    let whitespace = syntax[trimmed..]
+                        .replace(' ', "&#32;")
+                        .replace('\t', "&#9;");
+                    syntax.truncate(trimmed);
+                    syntax.push_str(&whitespace);
+                }
+                *patch = SourcePatch::primary(end..end, self.encoding().encode_fragment(&syntax)?);
+            }
+            return Ok(());
+        }
+        let syntax = self
+            .encoding()
+            .decode_region(patch.replacement(), source.start)?
+            .text;
+        if syntax.starts_with(char::is_whitespace) {
+            return Ok(());
+        }
+        // Replacing a gap with punctuation can also join the following
+        // word. Check a bounded suffix including its leading punctuation.
+        let following = if !source.is_empty() && tail.contains(')') || text.ends_with('\\') {
+            let end = (source.end + 128).min(self.source_byte_len());
+            let bytes = self
+                .state()
+                .source
+                .bytes_in(source.end..end)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            self.encoding().decode_region(&bytes, source.end)?.text
+        } else {
+            String::new()
+        };
+        let token = syntax.split_whitespace().next().unwrap_or_default();
+        let mut candidate = format!("{}{tail}{token}", link.text);
+        if !source.is_empty() && token.len() == syntax.len() {
+            candidate.push_str(&following);
+        }
+        let Some((finish, _)) = super::markdown_syntax::autolink(&candidate, 0, candidate.len())
+        else {
+            return Ok(());
+        };
+        let reference = candidate[finish..]
+            .find('&')
+            .and_then(|amp| super::html::markdown_reference(&candidate[finish + amp..]))
+            .is_some();
+        let absorbed = finish > link.text.len()
+            && (tail.contains(')')
+                || !text.starts_with(token)
+                || text.ends_with('\\') && following.starts_with(['*', '_', '~', '\r', '\n', '|']));
+        if !absorbed && !reference {
+            return Ok(());
+        }
+        // A single space survives at the end of an ordinary paragraph,
+        // including before a file's final terminator. Keep the URL bare.
+        if matches!(text, " " | "\t")
+            && self.projection().table_at(at - 1).is_none()
+            && self
+                .projection()
+                .blocks_for_region(&(at - 1..at))
+                .iter()
+                .any(|block| block.range.end == at && block.heading_level().is_none())
+        {
+            *patch = SourcePatch::primary(source, self.encoding().encode_fragment(text)?);
+            return Ok(());
+        }
+
+        // Completing a named reference can move the URL end backwards.
+        // Keep the same target whether "&amp;" arrived at once or in pieces.
+        if reference && finish < link.text.len() {
+            tail.insert_str(0, &link.text[finish..]);
+            link.text.truncate(finish);
+            link.range.end = link.range.start + finish;
+            link.source.end = link.source.start + self.encoding().encoded_text_len(&link.text);
+            link.label_source = link.source.clone();
+            link.destination = super::markdown_syntax::autolink(&link.text, 0, finish)
+                .ok_or(DocumentError::AmbiguousProjection)?
+                .1;
+        }
+        let insertion = self.url_adjacent_prose(source.start, text, &tail)?;
+        patches.clear();
+        self.delimit_url(
+            &link,
+            source,
+            &self.encoding().encode_fragment(&insertion)?,
+            patches,
+        )
+    }
+
+    fn delimit_url(
+        &self,
+        link: &LinkSnapshot,
+        source: Range<usize>,
+        insertion: &[u8],
+        patches: &mut Vec<SourcePatch>,
+    ) -> Result<(), DocumentError> {
+        let mut replacement = Vec::new();
+        let insert = |at, value: &str| {
+            self.encoding()
+                .encode_fragment(value)
+                .map(|bytes| SourcePatch::primary(at..at, bytes))
+        };
+        if link.destination == link.text && !link.text.contains('>') {
+            let Range { start, end } = link.source.clone();
+            patches.push(insert(start, "<")?);
+            if end == source.start {
+                replacement = self.encoding().encode_fragment(">")?;
+            } else {
+                patches.push(insert(end, ">")?);
+            }
+        } else {
+            // A www. address needs an explicit destination with its scheme.
+            if self
+                .projection()
+                .has_decoding_diagnostic_overlapping(&link.range)
+            {
+                return Err(DocumentError::AmbiguousProjection);
+            }
+            patches.push(self.canonical_autolink_patch(link, true)?);
+        }
+        replacement.extend_from_slice(insertion);
+        patches.push(SourcePatch::primary(source, replacement));
+        Ok(())
     }
 
     /// Once an edit would cease to be automatic-link syntax, retain its

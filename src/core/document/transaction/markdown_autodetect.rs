@@ -98,7 +98,11 @@ impl Document {
             && !edit
                 .payload
                 .text()
-                .contains(['*', '_', '~', '`', ')', '.', '-', '>', '#', '[', ']', '+'])
+                // A semicolon can complete a named reference and end a URL
+                // before the next character in this batch arrives.
+                .contains([
+                    '*', '_', '~', '`', ')', '.', '-', '>', '#', '[', ']', '+', ';',
+                ])
             && !edit.payload.text().starts_with(' ')
             && self.word_underscore_escape(&edit)?.is_none()
         {
@@ -351,17 +355,40 @@ impl Document {
                     .projection()
                     .source_range(at..at + ch.len_utf8())
                     .ok_or(DocumentError::AmbiguousProjection)?;
-                sources.splice(
-                    source,
-                    &self
-                        .encoding()
-                        .encode_fragment(&format!("&#x{:06X};", ch as u32))?,
-                );
+                let reference = self
+                    .encoding()
+                    .encode_fragment(&format!("&#x{:06X};", ch as u32))?;
+                if ch == ' ' {
+                    // A space can already have moved surrounding emphasis
+                    // delimiters. Protect it in that updated source.
+                    let mut protected = Vec::new();
+                    scratch.protect_url_before_reference(
+                        at,
+                        SourcePatch::primary(source, reference),
+                        &mut protected,
+                    )?;
+                    validate_source_patches(&mut protected)?;
+                    for patch in protected.into_iter().rev() {
+                        sources.splice(patch.range(), patch.replacement());
+                    }
+                } else {
+                    sources.splice(source, &reference);
+                }
+            }
+            let mut patches = sources.source_patches();
+            // A digit or punctuation can have joined the URL in the first
+            // insertion. Use its original boundary for the literal spelling.
+            if patches.len() == 1
+                && edit.range.is_empty()
+                && input.starts_with(|ch: char| ch.is_ascii_punctuation() || ch.is_ascii_digit())
+            {
+                let patch = patches.pop().unwrap();
+                self.protect_url_before_reference(edit.range.start, patch, &mut patches)?;
             }
             return Ok((
                 self.prepare_text_edits_with_patch_policy(
                     formatted.formatted_edits(),
-                    Some(sources.source_patches()),
+                    Some(patches),
                     true,
                 )?,
                 caret,

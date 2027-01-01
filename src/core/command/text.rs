@@ -130,7 +130,7 @@ fn previous_in_line(lines: &HardLineSnapshot, at: usize, start: usize) -> usize 
         .unwrap_or(start)
 }
 
-fn char_at(lines: &HardLineSnapshot, at: usize) -> Option<char> {
+pub(super) fn char_at(lines: &HardLineSnapshot, at: usize) -> Option<char> {
     let chunk = lines.byte_chunk_at(at);
     let width = match *chunk.first()? {
         0x00..=0x7f => 1,
@@ -152,28 +152,24 @@ pub(crate) fn grapheme_column(lines: &HardLineSnapshot, offset: usize) -> usize 
     let target = offset.clamp(start, end);
     let mut column = 0;
     if target > start {
-        for_each_grapheme(lines, start..end, |grapheme, _| {
+        for item in lines.text_graphemes(start, end) {
             column += 1;
-            grapheme.end < target
-        });
+            if item.range.end >= target {
+                break;
+            }
+        }
     }
     column
 }
 
 pub(crate) fn position_at_column(lines: &HardLineSnapshot, line: usize, column: usize) -> usize {
     let (start, end) = (line_start(lines, line), line_end(lines, line));
-    let (mut position, mut index) = (start, 0);
-    if column > 0 {
-        for_each_grapheme(lines, start..end, |grapheme, _| {
-            index += 1;
-            // The last grapheme is the furthest column a line offers.
-            if grapheme.end < end {
-                position = grapheme.end;
-            }
-            index < column
-        });
-    }
-    position
+    lines
+        .text_graphemes(start, end)
+        .take(column)
+        .take_while(|item| item.range.end < end)
+        .last()
+        .map_or(start, |item| item.range.end)
 }
 
 pub(crate) fn first_non_blank(lines: &HardLineSnapshot, offset: usize) -> usize {
@@ -255,26 +251,34 @@ pub(crate) fn move_horizontal(lines: &HardLineSnapshot, offset: usize, amount: i
     if !lines.is_grapheme_boundary(offset) {
         offset = lines.previous_grapheme_boundary(offset).unwrap_or(0);
     }
-    let mut position = normalize_normal_cursor_snapshot(lines, offset);
+    let position = normalize_normal_cursor_snapshot(lines, offset);
     let range = lines
         .line_at_offset(position)
         .expect("normalized command boundary")
         .content_range();
-    let forward = amount > 0;
     let mut remaining = amount.unsigned_abs();
-    while remaining > 0 {
+    move_on_line(lines, position, range, amount > 0, &mut remaining)
+}
+
+fn move_on_line(
+    lines: &HardLineSnapshot,
+    mut position: usize,
+    range: Range<usize>,
+    forward: bool,
+    remaining: &mut usize,
+) -> usize {
+    let limit = if forward { range.end } else { range.start };
+    for item in lines.logical_graphemes(position, limit).take(*remaining) {
         let next = if forward {
-            lines.next_grapheme_boundary(position)
-        } else if position > range.start {
-            lines.previous_grapheme_boundary(position)
+            item.range.end
         } else {
-            break;
+            item.range.start
         };
-        let Some(next) = next.filter(|at| range.contains(at)) else {
+        if next == range.end {
             break;
-        };
-        remaining -= 1;
-        position = lines.skip_indicator_pairs(position, next, &mut remaining);
+        }
+        position = next;
+        *remaining -= 1;
     }
     position
 }
@@ -292,16 +296,20 @@ pub(crate) fn move_arrow_horizontal(
         let line = lines
             .line_at_offset(position)
             .expect("normalized command boundary");
-        let range = line.content_range();
+        position = move_on_line(
+            lines,
+            position,
+            line.content_range(),
+            amount > 0,
+            &mut remaining,
+        );
+        if remaining == 0 {
+            break;
+        }
         let target = if amount > 0 {
-            match lines.next_grapheme_boundary(position) {
-                Some(next) if next < range.end => Some(next),
-                _ => lines
-                    .line(line.index().saturating_add(1))
-                    .map(|next| next.content_range().start),
-            }
-        } else if position > range.start {
-            lines.previous_grapheme_boundary(position)
+            lines
+                .line(line.index() + 1)
+                .map(|next| next.content_range().start)
         } else {
             line.index()
                 .checked_sub(1)
@@ -317,14 +325,12 @@ pub(crate) fn move_arrow_horizontal(
                     }
                 })
         };
-        let Some(target) = target else {
-            break;
-        };
+        let Some(target) = target else { break };
         if target == position {
             break;
         }
         remaining -= 1;
-        position = lines.skip_indicator_pairs(position, target, &mut remaining);
+        position = target;
     }
     position
 }
@@ -590,166 +596,22 @@ fn find_character_impl(
             start
         };
     let mut remaining = count.max(1);
-    let mut found = None;
-    if forward {
-        let mut previous = current;
-        for_each_grapheme(lines, current..end, |grapheme, text| {
-            if grapheme.start > current && grapheme_is(lines, grapheme.clone(), text, needle) {
-                remaining -= 1;
-                if remaining == 0 {
-                    found = Some(if till { previous } else { grapheme.start });
-                    return false;
-                }
+    let mut previous = current;
+    let limit = if forward { end } else { start };
+    for item in lines
+        .text_graphemes(current, limit)
+        .skip(usize::from(forward))
+    {
+        let at = item.range.start;
+        if item.matches(needle) {
+            remaining -= 1;
+            if remaining == 0 {
+                return Some(if till { previous } else { at });
             }
-            previous = grapheme.start;
-            true
-        });
-    } else {
-        // Keep only the last `count` matches before the cursor.
-        let mut matches = std::collections::VecDeque::new();
-        for_each_grapheme(lines, start..current, |grapheme, text| {
-            if grapheme_is(lines, grapheme.clone(), text, needle) {
-                if matches.len() == remaining {
-                    matches.pop_front();
-                }
-                matches.push_back(if till { grapheme.end } else { grapheme.start });
-            }
-            true
-        });
-        if matches.len() == remaining {
-            found = matches.pop_front();
         }
+        previous = at;
     }
-    found
-}
-
-/// Bytes of an unfinished grapheme carried into the next leaf, where it is
-/// segmented again. A longer cluster is not retained: see `for_each_grapheme`.
-const GRAPHEME_CARRY_BYTES: usize = 1024;
-
-/// Text kept from inside a long cluster to segment the next leaf. It holds at
-/// least eight scalars, while one cluster holds at most two consecutive
-/// regional indicators, so no regional-indicator count reaches its start.
-const LONG_GRAPHEME_TAIL_BYTES: usize = 32;
-
-/// Visit the extended graphemes of `range`, which starts at a grapheme
-/// boundary, as UAX #29 segments the flat text, until `visit` returns false.
-/// `visit` receives each grapheme's range and, unless it is longer than
-/// `GRAPHEME_CARRY_BYTES`, its text.
-///
-/// Each leaf is read once. Restarting segmentation at a known boundary is
-/// exact, so a short unfinished grapheme is carried into the next leaf and
-/// segmented with it. A longer one is not retained. Its end is the first
-/// boundary that segmenting a short tail of it followed by the next leaf
-/// proposes and the text tree confirms. Within that window, segmentation can
-/// only err by treating the tail's start as the start of the text. Only an
-/// emoji ZWJ or Indic conjunct rule scanning back across combining marks
-/// reaches it, and that adds a boundary rather than removing one. A cluster
-/// cannot hold enough regional indicators to reach it. Work and storage are
-/// therefore linear in the range and bounded by a leaf, apart from the
-/// context the tree copies to confirm such a proposal.
-pub(super) fn for_each_grapheme(
-    lines: &HardLineSnapshot,
-    range: Range<usize>,
-    mut visit: impl FnMut(Range<usize>, Option<&str>) -> bool,
-) {
-    let mut buffer = String::new();
-    let mut buffer_start = range.start;
-    let mut at = range.start;
-    // Start of a cluster too long to carry, while looking for its end.
-    let mut long_start = None;
-    while at < range.end {
-        let chunk = lines.byte_chunk_at(at);
-        let chunk = &chunk[..chunk.len().min(range.end - at)];
-        let Ok(text) = std::str::from_utf8(chunk) else {
-            return;
-        };
-        if text.is_empty() {
-            return;
-        }
-        let leaf_start = buffer.len();
-        buffer.push_str(text);
-        at += text.len();
-        let complete = at >= range.end;
-        crate::document::work_statistics::record(|stats| {
-            stats.command_grapheme_scan_bytes += buffer.len();
-        });
-        let mut resume = 0;
-        if let Some(start) = long_start {
-            let end = buffer
-                .grapheme_indices(true)
-                .map(|(local, _)| local)
-                .filter(|local| *local >= leaf_start)
-                .find(|local| lines.is_text_grapheme_boundary(buffer_start + local));
-            match end {
-                Some(local) => {
-                    if !visit(start..buffer_start + local, None) {
-                        return;
-                    }
-                    long_start = None;
-                    resume = local;
-                }
-                None if complete => {
-                    visit(start..range.end, None);
-                    return;
-                }
-                None => {
-                    keep_tail(&mut buffer, &mut buffer_start);
-                    continue;
-                }
-            }
-        }
-        let mut consumed = resume;
-        let mut graphemes = buffer[resume..].grapheme_indices(true).peekable();
-        while let Some((local, grapheme)) = graphemes.next() {
-            // Only the last grapheme can still grow into the next leaf.
-            if graphemes.peek().is_none() && !complete {
-                break;
-            }
-            let local = resume + local;
-            let start = buffer_start + local;
-            if !visit(start..start + grapheme.len(), Some(grapheme)) {
-                return;
-            }
-            consumed = local + grapheme.len();
-        }
-        if complete {
-            return;
-        }
-        if buffer.len() - consumed > GRAPHEME_CARRY_BYTES {
-            long_start = Some(buffer_start + consumed);
-            keep_tail(&mut buffer, &mut buffer_start);
-        } else {
-            buffer.drain(..consumed);
-            buffer_start += consumed;
-        }
-    }
-}
-
-/// Keep only the last `LONG_GRAPHEME_TAIL_BYTES` or so of `buffer`.
-fn keep_tail(buffer: &mut String, buffer_start: &mut usize) {
-    let mut cut = buffer.len().saturating_sub(LONG_GRAPHEME_TAIL_BYTES);
-    while !buffer.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    buffer.drain(..cut);
-    *buffer_start += cut;
-}
-
-/// Whether the grapheme at `range`, whose text is given when it was retained,
-/// is exactly `needle`.
-fn grapheme_is(
-    lines: &HardLineSnapshot,
-    range: Range<usize>,
-    text: Option<&str>,
-    needle: &str,
-) -> bool {
-    match text {
-        Some(text) => text == needle,
-        None => {
-            range.len() == needle.len() && lines.slice_utf8(range).is_ok_and(|text| text == needle)
-        }
-    }
+    None
 }
 
 /// Markdown projections already identify paragraphs; source separator trivia
@@ -998,35 +860,22 @@ pub(super) fn is_blank_hard_line_boundary(lines: &HardLineSnapshot, offset: usiz
         .is_some_and(|next| next.content_range().is_empty() && next.separator_range().is_some())
 }
 
-/// Advance `count` extended graphemes of the plain text, as UAX #29 segments
-/// the flat string, stopping at EOF. A short advance looks up each boundary;
-/// a longer one segments the text it crosses in one pass, since each lookup
-/// may scan back over a long run of regional indicators.
+/// Advance over plain-text graphemes, stopping at EOF.
 pub(crate) fn advance_graphemes(lines: &HardLineSnapshot, offset: usize, count: usize) -> usize {
-    const LOOKUPS: usize = 4;
     let length = lines.text_length();
-    let mut result = offset.min(length);
-    let mut remaining = count;
-    if remaining > LOOKUPS && !lines.is_text_grapheme_boundary(result) {
-        result = lines.next_text_grapheme_boundary(result);
-        remaining -= 1;
+    let offset = offset.min(length);
+    if lines
+        .byte_chunk_at(offset)
+        .first()
+        .is_some_and(|byte| byte & 0xc0 == 0x80)
+    {
+        return offset;
     }
-    if remaining > LOOKUPS {
-        for_each_grapheme(lines, result..length, |grapheme, _| {
-            result = grapheme.end;
-            remaining -= 1;
-            remaining > 0
-        });
-        return result;
-    }
-    for _ in 0..remaining {
-        let next = lines.next_text_grapheme_boundary(result);
-        if next <= result {
-            break;
-        }
-        result = next;
-    }
-    result
+    lines
+        .text_graphemes(offset, length)
+        .take(count)
+        .last()
+        .map_or(offset, |item| item.range.end)
 }
 
 #[cfg(test)]

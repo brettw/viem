@@ -255,15 +255,7 @@ pub(super) fn column_for_document(
     let rows = command_row_span(snapshot, current, 0)?;
     let range = &snapshot.rows[rows.start].text_range;
     let lines = checked_row_lines(document, range)?;
-    let mut offset = range.start;
-    let mut remaining = count.saturating_sub(1);
-    if remaining > 0 {
-        super::text::for_each_grapheme(&lines, range.clone(), |grapheme, _| {
-            offset = grapheme.end;
-            remaining -= 1;
-            remaining > 0
-        });
-    }
+    let offset = lines.move_graphemes(range.start, range.end, count.saturating_sub(1));
     Ok(VisualPosition {
         text_offset: offset,
         affinity: if offset == range.end {

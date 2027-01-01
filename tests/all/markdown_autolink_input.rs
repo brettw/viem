@@ -617,6 +617,132 @@ fn typed(editor: &mut Editor, text: &str) {
 }
 
 #[test]
+fn space_after_a_parenthesized_url_keeps_the_link_boundary() {
+    let long = "x".repeat(104); // The closing ')' is one byte past the 128-byte prefix scan.
+    for (prefix, ending) in [
+        ("foo", ""),
+        ("foo", "\n"),
+        ("foo", "\r\n"),
+        (long.as_str(), ""),
+    ] {
+        let source = format!("{prefix}{ending}");
+        let mut editor = Editor::open(&source, Format::Markdown);
+        editor.type_keys("A");
+        typed(&mut editor, " (http://example.com/bar)");
+        let line = format!("{prefix} (http://example.com/bar)");
+        assert_eq!(editor.source(), format!("{line}{ending}"));
+        assert_eq!(links(editor.document()), ["http://example.com/bar"]);
+        typed(&mut editor, " ");
+        assert_eq!(editor.source(), format!("{line} {ending}"));
+        assert_eq!(editor.document().owned_text(), format!("{line} "));
+        typed(&mut editor, "more");
+        let expected = format!("{line} more{ending}");
+        assert_eq!(editor.source(), expected);
+        assert_eq!(links(editor.document()), ["http://example.com/bar"]);
+        assert_reopens_as_displayed(editor.document(), &source);
+        assert_exact_undo_redo(&mut editor, &source, &expected, &source);
+    }
+}
+
+#[test]
+fn letters_after_a_parenthesized_url_stay_outside_the_link() {
+    for (url, spelling, destination) in [
+        (
+            "http://example.com/bar",
+            "<http://example.com/bar>",
+            "http://example.com/bar",
+        ),
+        (
+            "https://example.com/a_(b)",
+            "<https://example.com/a_(b)>",
+            "https://example.com/a_(b)",
+        ),
+        (
+            "www.example.com",
+            "[www.example.com](<http://www.example.com>)",
+            "http://www.example.com",
+        ),
+    ] {
+        let source = format!("foo ({url})");
+        let mut editor = Editor::open(&source, Format::Markdown);
+        editor.type_keys("Amore");
+        let after = format!("foo ({spelling})more");
+        assert_eq!(editor.source(), after);
+        let reopened = Editor::open(&after, Format::Markdown);
+        for doc in [editor.document(), reopened.document()] {
+            assert_eq!(doc.owned_text(), format!("{source}more"));
+            assert_eq!(links(doc), [url]);
+            assert_eq!(
+                doc.link_at(doc.text_point(5).unwrap()).unwrap().as_deref(),
+                Some(destination)
+            );
+        }
+        assert_exact_undo_redo(&mut editor, &source, &after, url);
+    }
+}
+
+#[test]
+fn a_protected_space_after_a_url_is_prose() {
+    for (open, close) in [("(", ")"), ("", "")] {
+        let url = "http://example.com/bar";
+        let line = format!("foo {open}{url}{close}");
+        let source = format!("# {line}");
+        let mut editor = Editor::open(&source, Format::Markdown);
+        editor.type_keys("A ");
+        let expected = format!("# foo {open}<{url}>{close}&#32;");
+        assert_eq!(editor.source(), expected);
+        assert_eq!(editor.document().owned_text(), format!("{line} "));
+        assert_eq!(links(editor.document()), [url]);
+        assert_reopens_as_displayed(editor.document(), &source);
+        assert_exact_undo_redo(&mut editor, &source, &expected, &source);
+    }
+}
+
+#[test]
+fn typing_after_balanced_url_parentheses_continues_the_link() {
+    let mut editor = Editor::open("foo (https://example.com/a_(b)", Format::Markdown);
+    editor.type_keys("Amore");
+    assert_eq!(editor.source(), "foo (https://example.com/a_(b)more");
+    assert_eq!(links(editor.document()), ["https://example.com/a_(b)more"]);
+}
+
+#[test]
+fn punctuation_after_a_parenthesized_url_only_needs_delimiters_when_text_follows() {
+    let source = "foo (https://example.com/bar)";
+    let mut editor = Editor::open(source, Format::Markdown);
+    editor.type_keys("A.");
+    assert_eq!(editor.source(), format!("{source}."));
+    editor.type_keys("more");
+    assert_eq!(editor.source(), "foo (<https://example.com/bar>).more");
+    assert_eq!(links(editor.document()), ["https://example.com/bar"]);
+}
+
+#[test]
+fn pasting_literal_text_after_a_parenthesized_url_escapes_prose() {
+    let source = "foo (https://example.com/bar)";
+    let mut editor = Editor::open(source, Format::Markdown);
+    editor.type_keys("A");
+    editor.paste_matching_style("*more*");
+    assert_eq!(editor.document().owned_text(), format!("{source}*more*"));
+    assert_eq!(links(editor.document()), ["https://example.com/bar"]);
+    assert_reopens_as_displayed(editor.document(), source);
+}
+
+#[test]
+fn delimiting_a_parenthesized_url_is_local() {
+    let suffix = "\n\nunrelated".repeat(200);
+    let source = format!("(https://example.com/bar){suffix}");
+    let mut editor = Editor::open(&source, Format::Markdown);
+    editor.type_keys("A");
+    assert_regional("letter after URL", || editor.type_keys("x"));
+    assert_eq!(
+        editor.source(),
+        format!("(<https://example.com/bar>)x{suffix}")
+    );
+    assert_eq!(links(editor.document()), ["https://example.com/bar"]);
+}
+
+#[test]
 fn whitespace_typed_at_a_bare_url_is_ordinary_text() {
     for (source, anchor, keys, input, expected, linked) in [
         // After a typed or pasted URL, the next word is not part of the link.
@@ -907,4 +1033,188 @@ fn link_text_contains_no_bare_url() {
             .as_deref(),
         Some("u")
     );
+}
+
+#[test]
+fn editing_past_a_trimmed_parenthesis_keeps_the_original_target() {
+    let url = "https://example.com/a_(b)";
+    for (command, after) in [("x", ""), ("r-", "-"), ("r!", "!")] {
+        let source = format!("(see {url}) more");
+        let mut editor = Editor::open(&source, Format::Markdown);
+        editor.place_at(" more");
+        editor.type_keys(command);
+        let saved = format!("(see <{url}>){after}more");
+        assert_eq!(editor.source(), saved);
+        assert_eq!(links(editor.document()), [url]);
+        assert_reopens_as_displayed(editor.document(), &source);
+        assert_exact_undo_redo(&mut editor, &source, &saved, command);
+    }
+}
+
+#[test]
+fn prose_escapes_beside_an_address_stay_out_of_its_target() {
+    for (source, input) in [
+        ("see https://e.co/a", "<"),
+        ("see https://e.co/a\nnext", "\\"),
+        ("**see https://e.co/a**", "\\"),
+        ("|a|b|\n|-|-|\n|https://e.co/a|y|", "|"),
+        ("|a|b|\n|-|-|\n|https://e.co/a|y|", " "),
+        (
+            "<table><tr><td>\n\n(https://e.co/a)\n\n</td></tr></table>",
+            " ",
+        ),
+    ] {
+        let mut editor = Editor::open(source, Format::Markdown);
+        let mut expected = editor.document().owned_text();
+        let at = expected.find("/a").unwrap() + 2 + usize::from(source.contains(')'));
+        expected.insert_str(at, input);
+        editor.type_keys("i");
+        editor.place(at);
+        typed(&mut editor, input);
+        assert_eq!(editor.document().owned_text(), expected, "{source}");
+        assert_eq!(links(editor.document()), ["https://e.co/a"]);
+        let saved = editor.source();
+        assert_reopens_as_displayed(editor.document(), source);
+        assert_exact_undo_redo(&mut editor, source, &saved, source);
+    }
+}
+
+#[test]
+fn downstream_input_follows_the_closing_angle_even_at_line_end() {
+    for source in [
+        "go <https://e.co/a>",
+        "**go <https://e.co/a>**",
+        "# go <https://e.co/a>",
+    ] {
+        for text in [" ", "x", "*"] {
+            let mut editor = Editor::open(source, Format::Markdown);
+            editor.type_keys("i");
+            editor.place(editor.document().text_len());
+            typed(&mut editor, text);
+            assert_eq!(
+                editor.document().owned_text(),
+                format!("go https://e.co/a{text}")
+            );
+            assert_eq!(links(editor.document()), ["https://e.co/a"]);
+            let saved = editor.source();
+            assert_reopens_as_displayed(editor.document(), source);
+            assert_exact_undo_redo(&mut editor, source, &saved, source);
+        }
+    }
+}
+
+#[test]
+fn a_literal_reference_keeps_the_same_text_and_target_across_input_batches() {
+    use viem_core::command::InputEvent;
+    for (source, text) in [
+        ("prose ", "&#32;"),
+        ("https://e.co/a ", "&amp;"),
+        ("https://e.co/a", "&copy;"),
+        ("https://e.co/a", "&amp;x"),
+        ("(https://e.co/a)", "&amp;"),
+    ] {
+        for batch in [false, true] {
+            let mut editor = Editor::open(source, Format::Markdown);
+            editor.type_keys("A");
+            if batch {
+                editor
+                    .core
+                    .handle(
+                        editor.view,
+                        viem_core::CoreEvent::Input(InputEvent::text(text)),
+                    )
+                    .unwrap();
+            } else {
+                typed(&mut editor, text);
+            }
+            assert_eq!(editor.document().owned_text(), format!("{source}{text}"));
+            if source.contains("https") {
+                assert_eq!(links(editor.document()), ["https://e.co/a"]);
+            }
+            let saved = editor.source();
+            assert_reopens_as_displayed(editor.document(), source);
+            assert_exact_undo_redo(&mut editor, source, &saved, source);
+        }
+    }
+}
+
+#[test]
+fn punctuation_in_an_address_remains_literal_past_prefix_scan_limits() {
+    for (prefix, url, input) in [
+        ("a".repeat(115), "https://e.co/a".to_owned(), "-+x"),
+        (
+            "see".to_owned(),
+            format!("https://e.co/{}z", "a".repeat(2035)),
+            "_",
+        ),
+    ] {
+        let source = format!("{prefix} {url} here");
+        let mut editor = Editor::open(&source, Format::Markdown);
+        editor.place_at(" here");
+        editor.type_keys("i");
+        typed(&mut editor, input);
+        let saved = format!("{prefix} {url}{input} here");
+        assert_eq!(editor.source(), saved);
+        assert_reopens_as_displayed(editor.document(), &source);
+        assert_exact_undo_redo(&mut editor, &source, &saved, input);
+    }
+}
+
+#[test]
+fn deleting_the_last_word_protects_the_space_after_a_url() {
+    for source in [
+        "# (https://e.co/a) x",
+        "|a|b|\n|-|-|\n|https://e.co/a x|y|",
+        "<table><tr><td>\n\nhttps://e.co/a x\n\n</td></tr></table>",
+    ] {
+        let mut editor = Editor::open(source, Format::Markdown);
+        let initial = editor.document().owned_text();
+        editor.place_at(" x");
+        editor.type_keys("lx");
+        assert_eq!(editor.document().owned_text(), initial.replace(" x", " "));
+        assert_eq!(links(editor.document()), ["https://e.co/a"]);
+        let saved = editor.source();
+        assert_reopens_as_displayed(editor.document(), source);
+        assert_exact_undo_redo(&mut editor, source, &saved, source);
+    }
+}
+
+#[test]
+fn literal_next_keeps_its_protection_after_a_url() {
+    use viem_core::command::Key;
+    for (source, ch) in [
+        ("https://e.co/a", ' '),
+        ("(https://e.co/a)", '*'),
+        ("_go (https://e.co/a)_", ' '),
+    ] {
+        let mut editor = Editor::open(source, Format::Markdown);
+        let initial = editor.document().owned_text();
+        editor.type_keys("i");
+        editor.place(initial.len());
+        editor.key(Key::Ctrl('q'));
+        editor.key(Key::Char(ch));
+        assert_eq!(editor.document().owned_text(), format!("{initial}{ch}"));
+        assert_eq!(links(editor.document()), ["https://e.co/a"]);
+        let saved = editor.source();
+        assert!(saved.contains("&#x0000"));
+        assert_reopens_as_displayed(editor.document(), source);
+        assert_exact_undo_redo(&mut editor, source, &saved, source);
+    }
+}
+
+#[test]
+fn latin1_prose_after_a_url_can_use_a_character_reference() {
+    use crate::markdown_test_support::EncodedFixture;
+    let fixture = EncodedFixture {
+        encoding: Encoding::Latin1,
+        file_format: viem_core::document::FileFormat::Unix,
+        bom: false,
+    };
+    let source = "go (https://e.co/a)";
+    let mut doc = fixture.open(source);
+    doc.insert(source.len(), "Ω").unwrap();
+    assert_eq!(doc.owned_text(), format!("{source}Ω"));
+    assert_eq!(links(&doc), ["https://e.co/a"]);
+    let saved = doc.source_bytes();
+    fixture.assert_history(&mut doc, source.as_bytes(), &saved);
 }

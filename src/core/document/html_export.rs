@@ -149,8 +149,7 @@ fn safe_destination(destination: &str) -> bool {
 }
 
 /// Use the adapters' link recognition and authoritative Link spans. Source
-/// provenance provides the label pieces; reference/image exceptions never
-/// receive a Link span, and Code never calls this path.
+/// provenance provides the label pieces. Code never calls this path.
 fn export_links(
     document: &FormattedDocument,
     input: &super::line_endings::NormalizedText,
@@ -192,40 +191,45 @@ fn export_links(
             .unit(input.unit_partition_point(|unit| unit.source.end <= source))
             .map(|unit| unit.normalized.start)
     };
-    for span in &spans {
-        if let Some(at) = document
-            .provenance_for_region(&span.range)
+    candidates.sort_by_key(|link| (link.label.start, std::cmp::Reverse(link.label.end)));
+    let authored_at = |at| {
+        let end = candidates.partition_point(|link| link.label.start <= at);
+        candidates[..end]
+            .last()
+            .filter(|link| link.label.contains(&at))
+    };
+    let mut output: Vec<ExportLink> = Vec::new();
+    for span in spans {
+        let pieces = document.provenance_for_region(&span.range);
+        // An address in an authored label must keep the author's target.
+        // A bare link instead owns its whole literal span, including any
+        // punctuation that looks like Markdown inside the URL.
+        let authored = pieces
             .iter()
             .find(|p| !p.source.is_empty() && !p.formatted.is_empty())
             .and_then(|p| normalized_at(p.source.start))
-        {
-            if let Some((end, destination)) =
-                super::markdown_syntax::autolink(&input.text, at, input.text.len())
+            .and_then(authored_at);
+        if authored.is_none() {
+            if let Some((_, destination)) =
+                super::links::projected_bare_autolink(document, input, &span.range)
             {
-                candidates.push(InlineLink {
-                    destination_range: None,
-                    range: at..end,
-                    label: at..end,
-                    destination,
-                });
+                if safe_destination(&destination) {
+                    output.push(ExportLink {
+                        range: span.range.clone(),
+                        destination,
+                    });
+                }
+                continue;
             }
         }
-    }
-    candidates.sort_by_key(|link| (link.label.start, std::cmp::Reverse(link.label.end)));
-    let mut output: Vec<ExportLink> = Vec::new();
-    for span in spans {
-        for provenance in document.provenance_for_region(&span.range) {
+        for provenance in pieces {
             if provenance.source.is_empty() || provenance.formatted.is_empty() {
                 continue;
             }
             let Some(at) = normalized_at(provenance.source.start) else {
                 continue;
             };
-            let end = candidates.partition_point(|link| link.label.start <= at);
-            let Some(link) = candidates[..end]
-                .last()
-                .filter(|link| link.label.contains(&at))
-            else {
+            let Some(link) = authored_at(at) else {
                 continue;
             };
             if !safe_destination(&link.destination) {

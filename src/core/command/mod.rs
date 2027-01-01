@@ -10829,33 +10829,14 @@ impl CommandInterpreter {
         let lines = document.hard_line_snapshot();
         let origin = self.cursor.min(lines.text_length());
         let local_destination = match motion {
-            OperatorMotion::WrappingLeft => {
-                let mut at = origin;
-                let mut remaining = count;
-                while remaining > 0 {
-                    let Some(previous) = lines.previous_grapheme_boundary(at) else {
-                        break;
-                    };
-                    remaining -= 1;
-                    at = lines.skip_indicator_pairs(at, previous, &mut remaining);
-                }
-                Some(at)
-            }
+            OperatorMotion::WrappingLeft => Some(lines.move_graphemes(origin, 0, count)),
             OperatorMotion::Left => Some(move_horizontal(
                 &lines,
                 origin,
                 directional_count(count, false),
             )),
             OperatorMotion::Right => {
-                let mut end = origin;
-                let limit = line_end(&lines, origin);
-                let mut remaining = count;
-                while remaining > 0 && end < limit {
-                    let next = lines.next_grapheme_boundary(end)?.min(limit);
-                    remaining -= 1;
-                    end = lines.skip_indicator_pairs(end, next, &mut remaining);
-                }
-                Some(end)
+                Some(lines.move_graphemes(origin, line_end(&lines, origin), count))
             }
             OperatorMotion::LineStart => Some(line_start(&lines, origin)),
             _ => None,
@@ -14760,22 +14741,16 @@ impl CommandInterpreter {
         let start = self.cursor;
         let lines = document.hard_line_snapshot();
         let content_end = line_end(&lines, start);
-        let mut end = start;
-        for _ in 0..count {
-            let Some(next) = lines.next_grapheme_boundary(end) else {
-                return Ok(CommandOutput {
-                    status: CommandStatus::Error("not enough characters on line".into()),
-                    ..CommandOutput::complete()
-                });
-            };
-            if end >= content_end || next > content_end {
-                return Ok(CommandOutput {
-                    status: CommandStatus::Error("not enough characters on line".into()),
-                    ..CommandOutput::complete()
-                });
-            }
-            end = next;
-        }
+        let Some(mut end) = lines
+            .logical_graphemes(start, content_end)
+            .nth(count - 1)
+            .map(|item| item.range.end)
+        else {
+            return Ok(CommandOutput {
+                status: CommandStatus::Error("not enough characters on line".into()),
+                ..CommandOutput::complete()
+            });
+        };
         // Normal [count]r<Enter> deletes `count` graphemes but inserts exactly
         // one hard-line item. Other replacement operands are repeated once per
         // replaced grapheme.
@@ -15201,17 +15176,16 @@ impl CommandInterpreter {
         } else {
             line_end(&lines, self.cursor)
         };
+        let mut items = lines.logical_graphemes(end, limit);
         for _ in 0..count {
             if wrap && end == line_end(&lines, end) {
-                end = next_line_start(&lines, end).unwrap_or(end);
+                // A wrapped step crosses the separator before counting the
+                // following character, including on consecutive empty lines.
+                let Some(separator) = items.next() else { break };
+                end = separator.range.end;
             }
-            if end >= limit {
-                break;
-            }
-            let Some(next) = lines.next_grapheme_boundary(end) else {
-                break;
-            };
-            end = next.min(limit);
+            let Some(item) = items.next() else { break };
+            end = item.range.end;
         }
         if self.cursor == end {
             return Ok(CommandOutput::complete());
@@ -19248,22 +19222,9 @@ fn normal_delete_range(
     backward: bool,
 ) -> Range<usize> {
     if backward {
-        let mut start = cursor;
-        let floor = line_start(lines, cursor);
-        for _ in 0..count {
-            match lines.previous_grapheme_boundary(start) {
-                Some(previous) if previous >= floor => start = previous,
-                _ => break,
-            }
-        }
-        start..cursor
+        lines.move_graphemes(cursor, line_start(lines, cursor), count)..cursor
     } else {
-        let end = line_end(lines, cursor);
-        cursor
-            ..lines
-                .advance_graphemes(cursor, count)
-                .unwrap_or(end)
-                .min(end)
+        cursor..lines.move_graphemes(cursor, line_end(lines, cursor), count)
     }
 }
 

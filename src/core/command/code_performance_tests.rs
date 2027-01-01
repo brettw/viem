@@ -87,6 +87,79 @@ fn last_nonblank_finds_a_mark_joined_to_a_space_across_leaves() {
 }
 
 #[test]
+fn reverse_grapheme_scans_distinguish_image_edges_from_literal_object_characters() {
+    for (format, source, expected) in [
+        (
+            Format::Markdown,
+            "\u{600}![](missing.png)\u{301}",
+            vec![5..7, 2..5, 0..2],
+        ),
+        (Format::PlainText, "\u{600}\u{fffc}\u{301}", vec![0..7]),
+    ] {
+        let document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+        let lines = document.hard_line_snapshot();
+        assert_eq!(document.owned_text(), "\u{600}\u{fffc}\u{301}");
+        let ranges: Vec<_> = lines
+            .logical_graphemes(lines.text_length(), 0)
+            .map(|item| item.range)
+            .collect();
+        assert_eq!(ranges, expected);
+        assert_eq!(lines.text_graphemes(lines.text_length(), 0).count(), 1);
+    }
+}
+
+#[test]
+fn snapshot_grapheme_scans_visit_indicator_runs_in_linear_work() {
+    for indicators in [1025usize, 8193] {
+        let text = "🇨".repeat(indicators);
+        let lines = Document::new(&text).hard_line_snapshot();
+        let count = indicators.div_ceil(2);
+        let ((), work) = crate::document::measure_document_work(|| {
+            assert_eq!(lines.grapheme_count(0..text.len()), Some(count));
+            assert_eq!(lines.advance_graphemes(0, count), Some(text.len()));
+            assert_eq!(lines.recover_location(0, count), Some(text.len()));
+        });
+        assert_eq!(work.whole_text_copied_bytes(), 0);
+        assert!(work.command_grapheme_scan_bytes >= 3 * text.len());
+        assert!(
+            work.command_grapheme_scan_bytes + work.grapheme_context_bytes <= 6 * text.len(),
+            "{indicators}: {work:?}"
+        );
+    }
+}
+
+#[test]
+fn counted_word_motions_scan_indicator_runs_in_linear_work() {
+    for indicators in [1025, 8193] {
+        let source = format!("one {} two", "🇨".repeat(indicators));
+        let last = source.len() - "🇨 two".len();
+        let two = source.len() - "two".len();
+        let mut document = Document::new(&source);
+        for (keys, at, expected) in [
+            ("2e", 0, last),
+            ("2w", 0, two),
+            ("2b", two, 0),
+            ("2ge", two, 2),
+        ] {
+            let mut commands = CommandInterpreter::new();
+            assert!(commands.set_cursor(&document, at));
+            let ((), work) = crate::document::measure_document_work(|| {
+                for key in keys.chars() {
+                    event(&mut commands, &mut document, InputEvent::key(key));
+                }
+            });
+            assert_eq!(commands.cursor(), expected, "{keys} on {indicators}");
+            assert!(work.command_grapheme_scan_bytes >= indicators * "🇨".len());
+            assert!(
+                work.command_grapheme_scan_bytes + work.grapheme_context_bytes <= 6 * source.len(),
+                "{keys} on {indicators}: {work:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn counted_horizontal_keys_skip_indicator_runs_in_linear_work() {
     // A run can start with Prepend and its final flag can take a mark.
     // Check the boundaries beside those attachments and partial counts.
@@ -134,7 +207,10 @@ fn counted_horizontal_keys_skip_indicator_runs_in_linear_work() {
             }
         });
         assert_eq!(commands.register('"').unwrap().text, line);
-        assert!(work.command_grapheme_scan_bytes <= 16 * line.len(), "{work:?}");
+        assert!(
+            work.command_grapheme_scan_bytes <= 16 * line.len(),
+            "{work:?}"
+        );
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::document::formatted_text::{Grapheme, GraphemeScan};
 
 /// One authoritative formatted hard line. The range excludes its explicit
 /// hard-break item; ordinary U+000A content can therefore remain inside it.
@@ -456,72 +457,38 @@ impl HardLineSnapshot {
         .flatten()
     }
 
-    /// Move over complete regional-indicator pairs inside a run. At a
-    /// known boundary immediately before an indicator, GB12/GB13 pair
-    /// indicators in either direction. Leave the far edge to normal
-    /// segmentation: it can join a preceding Prepend or a following mark.
-    pub(crate) fn skip_indicator_pairs(
+    /// Scan scalar-aligned endpoints in either order. Logical items force
+    /// boundaries around semantic hard breaks and inline images.
+    pub(crate) fn logical_graphemes(
         &self,
         from: usize,
-        at: usize,
-        remaining: &mut usize,
-    ) -> usize {
-        use crate::document::formatted_text::is_regional_indicator;
+        to: usize,
+    ) -> impl Iterator<Item = Grapheme<'_>> {
+        GraphemeScan::new(&self.text_tree, from, to)
+            .items(item_boundaries(&self.hard_lines, &self.inline_images))
+    }
 
-        const WIDTH: usize = '\u{1f1e6}'.len_utf8();
-        // Wait for a pair-sized step before looking for a run.
-        if *remaining == 0 || at.abs_diff(from) != 2 * WIDTH {
-            return at;
-        }
-        let forward = at > from;
-        if !self
-            .byte_chunk_at(at)
-            .get(..WIDTH)
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .is_some_and(|text| text.starts_with(is_regional_indicator))
-        {
-            return at;
-        }
-        let limit = remaining.saturating_mul(2).saturating_add(1);
-        let mut count = 0;
-        while count < limit {
-            let bytes = if forward {
-                self.byte_chunk_at(at + count * WIDTH)
-            } else {
-                self.byte_chunk_before(at - count * WIDTH)
-            };
-            let chunk = std::str::from_utf8(bytes).expect("scalar-aligned indicator run");
-            crate::document::work_statistics::record(|stats| {
-                stats.command_grapheme_scan_bytes += bytes.len();
-            });
-            let is_indicator = |c: &char| is_regional_indicator(*c);
-            let found = if forward {
-                chunk
-                    .chars()
-                    .take(limit - count)
-                    .take_while(is_indicator)
-                    .count()
-            } else {
-                chunk
-                    .chars()
-                    .rev()
-                    .take(limit - count)
-                    .take_while(is_indicator)
-                    .count()
-            };
-            count += found;
-            if found == 0 || found * WIDTH < bytes.len() {
-                break;
-            }
-        }
-        let pairs = count.saturating_sub(1) / 2;
-        *remaining -= pairs;
-        let distance = pairs * 2 * WIDTH;
-        if forward {
-            at + distance
-        } else {
-            at - distance
-        }
+    /// Move up to `count` logical items, stopping at the specified boundary.
+    pub(crate) fn move_graphemes(&self, from: usize, toward: usize, count: usize) -> usize {
+        self.logical_graphemes(from, toward)
+            .take(count)
+            .last()
+            .map_or(from, |item| {
+                if from < toward {
+                    item.range.end
+                } else {
+                    item.range.start
+                }
+            })
+    }
+
+    /// Plain UAX #29 traversal for commands defined on the flat string.
+    pub(crate) fn text_graphemes(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> impl Iterator<Item = Grapheme<'_>> {
+        GraphemeScan::new(&self.text_tree, from, to).items(|_, _, _| false)
     }
 
     /// Floor a byte ordinal to the nearest preceding extended-grapheme start
@@ -587,47 +554,30 @@ impl HardLineSnapshot {
         self.next_grapheme_boundary(offset).map(|end| offset..end)
     }
 
-    /// Materialize the logical grapheme/item ranges in one aligned range.
-    pub fn grapheme_ranges(&self, range: Range<usize>) -> Option<Vec<Range<usize>>> {
+    fn checked_graphemes(
+        &self,
+        range: Range<usize>,
+    ) -> Option<impl Iterator<Item = Range<usize>> + '_> {
         if range.start > range.end
-            || range.end > self.text_length()
             || !self.is_grapheme_boundary(range.start)
             || !self.is_grapheme_boundary(range.end)
         {
             return None;
         }
-        let mut ranges = Vec::new();
-        let mut start = range.start;
-        while start < range.end {
-            let end = self.next_grapheme_boundary(start)?;
-            if end > range.end {
-                return None;
-            }
-            ranges.push(start..end);
-            start = end;
-        }
-        Some(ranges)
+        Some(
+            self.logical_graphemes(range.start, range.end)
+                .map(|item| item.range),
+        )
+    }
+
+    /// Materialize the logical grapheme/item ranges in one aligned range.
+    pub fn grapheme_ranges(&self, range: Range<usize>) -> Option<Vec<Range<usize>>> {
+        Some(self.checked_graphemes(range)?.collect())
     }
 
     /// Count logical grapheme/item ranges without flattening the snapshot.
     pub fn grapheme_count(&self, range: Range<usize>) -> Option<usize> {
-        if range.start > range.end
-            || range.end > self.text_length()
-            || !self.is_grapheme_boundary(range.start)
-            || !self.is_grapheme_boundary(range.end)
-        {
-            return None;
-        }
-        let mut count = 0usize;
-        let mut offset = range.start;
-        while offset < range.end {
-            offset = self.next_grapheme_boundary(offset)?;
-            if offset > range.end {
-                return None;
-            }
-            count = count.checked_add(1)?;
-        }
-        Some(count)
+        Some(self.checked_graphemes(range)?.count())
     }
 
     /// Capture a display location for explicit recovery in a replacement
@@ -644,14 +594,8 @@ impl HardLineSnapshot {
     /// materializes a flat copy of the document.
     pub fn recover_location(&self, line: usize, column: usize) -> Option<usize> {
         let line = self.line(line.min(self.line_count().checked_sub(1)?))?;
-        let mut offset = line.content_range.start;
-        for _ in 0..column {
-            if offset == line.content_range.end {
-                break;
-            }
-            offset = self.next_grapheme_boundary(offset)?;
-        }
-        Some(offset)
+        let range = line.content_range;
+        Some(self.move_graphemes(range.start, range.end, column))
     }
 
     /// Advance exactly `count` logical items, returning `None` when that would
@@ -660,11 +604,12 @@ impl HardLineSnapshot {
         if !self.is_grapheme_boundary(offset) {
             return None;
         }
-        let mut result = offset;
-        for _ in 0..count {
-            result = self.next_grapheme_boundary(result)?;
+        if count == 0 {
+            return Some(offset);
         }
-        Some(result)
+        self.logical_graphemes(offset, self.text_length())
+            .nth(count - 1)
+            .map(|item| item.range.end)
     }
 
     /// Captures any valid grapheme-aligned formatted range, retaining exactly
@@ -897,30 +842,24 @@ fn is_semantic_item_boundary(hard_lines: &OrderedRangeStore<HardLine>, offset: u
         })
 }
 
-fn next_semantic_item_boundary(
-    hard_lines: &OrderedRangeStore<HardLine>,
-    offset: usize,
-) -> Option<usize> {
-    let indices = nearby_hard_line_indices(hard_lines, offset)?;
-    indices
-        .filter_map(|index| hard_lines.get(index))
-        .filter_map(|line| line.separator_range())
-        .flat_map(|separator| [separator.start, separator.end])
-        .filter(|boundary| *boundary > offset)
-        .min()
+/// UAX #29 already breaks around LF except between CR and LF. Only a
+/// marked LF overrides that rule. Likewise, Prepend and combining marks
+/// may attach to literal U+FFFC, but never to a projected image.
+fn item_boundaries<'a>(
+    hard_lines: &'a OrderedRangeStore<HardLine>,
+    inline_images: &'a IntervalRangeStore<InlineImage>,
+) -> impl Fn(usize, char, char) -> bool + 'a {
+    move |offset, left, right| {
+        ((left, right) == ('\r', '\n') && is_semantic_item_boundary(hard_lines, offset))
+            || ((left == '\u{fffc}' || right == '\u{fffc}') && is_image_edge(inline_images, offset))
+    }
 }
 
-fn previous_semantic_item_boundary(
-    hard_lines: &OrderedRangeStore<HardLine>,
-    offset: usize,
-) -> Option<usize> {
-    let indices = nearby_hard_line_indices(hard_lines, offset)?;
-    indices
-        .filter_map(|index| hard_lines.get(index))
-        .filter_map(|line| line.separator_range())
-        .flat_map(|separator| [separator.start, separator.end])
-        .filter(|boundary| *boundary < offset)
-        .max()
+fn is_image_edge(inline_images: &IntervalRangeStore<InlineImage>, offset: usize) -> bool {
+    inline_images
+        .query_touching(&(offset..offset))
+        .iter()
+        .any(|image| image.range.start == offset || image.range.end == offset)
 }
 
 pub(super) fn logical_is_grapheme_boundary(
@@ -932,19 +871,9 @@ pub(super) fn logical_is_grapheme_boundary(
     if !text.is_char_boundary(offset)? {
         return Ok(false);
     }
-    // Only semantic image objects split adjacent combining/prepend text;
-    // an authored U+FFFC in a literal document retains Unicode segmentation.
-    if inline_images
-        .query_touching(&(offset..offset))
-        .iter()
-        .any(|image| image.range.start == offset || image.range.end == offset)
-    {
-        return Ok(true);
-    }
-    if is_semantic_item_boundary(hard_lines, offset) {
-        return Ok(true);
-    }
-    text.is_grapheme_boundary(offset)
+    Ok(text.is_grapheme_boundary(offset)?
+        || is_image_edge(inline_images, offset)
+        || is_semantic_item_boundary(hard_lines, offset))
 }
 
 pub(super) fn logical_next_grapheme_boundary(
@@ -953,26 +882,11 @@ pub(super) fn logical_next_grapheme_boundary(
     inline_images: &IntervalRangeStore<InlineImage>,
     offset: usize,
 ) -> Result<Option<usize>, FormattedTextError> {
-    if !text.is_char_boundary(offset)? {
-        return Err(FormattedTextError::NotCharBoundary(offset));
-    }
-    let mut unicode = text.next_grapheme_boundary(offset)?;
-    if let Some(end) = unicode {
-        for image in inline_images.query_touching(&(offset..end)).iter() {
-            for boundary in [image.range.start, image.range.end] {
-                if offset < boundary && boundary <= end {
-                    unicode = Some(unicode.unwrap().min(boundary));
-                }
-            }
-        }
-    }
-    let semantic = next_semantic_item_boundary(hard_lines, offset);
-    Ok(match (unicode, semantic) {
-        (Some(unicode), Some(semantic)) => Some(unicode.min(semantic)),
-        (Some(unicode), None) => Some(unicode),
-        (None, Some(semantic)) => Some(semantic),
-        (None, None) => None,
-    })
+    text.grapheme_boundary_toward(
+        offset,
+        text.byte_len(),
+        item_boundaries(hard_lines, inline_images),
+    )
 }
 
 pub(super) fn logical_previous_grapheme_boundary(
@@ -981,24 +895,5 @@ pub(super) fn logical_previous_grapheme_boundary(
     inline_images: &IntervalRangeStore<InlineImage>,
     offset: usize,
 ) -> Result<Option<usize>, FormattedTextError> {
-    if !text.is_char_boundary(offset)? {
-        return Err(FormattedTextError::NotCharBoundary(offset));
-    }
-    let mut unicode = text.previous_grapheme_boundary(offset)?;
-    if let Some(start) = unicode {
-        for image in inline_images.query_touching(&(start..offset)).iter() {
-            for boundary in [image.range.start, image.range.end] {
-                if start <= boundary && boundary < offset {
-                    unicode = Some(unicode.unwrap().max(boundary));
-                }
-            }
-        }
-    }
-    let semantic = previous_semantic_item_boundary(hard_lines, offset);
-    Ok(match (unicode, semantic) {
-        (Some(unicode), Some(semantic)) => Some(unicode.max(semantic)),
-        (Some(unicode), None) => Some(unicode),
-        (None, Some(semantic)) => Some(semantic),
-        (None, None) => None,
-    })
+    text.grapheme_boundary_toward(offset, 0, item_boundaries(hard_lines, inline_images))
 }

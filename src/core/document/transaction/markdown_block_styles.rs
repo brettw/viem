@@ -610,10 +610,15 @@ pub(super) fn preserve_deleted_boundary_spaces(
                         && !patch.range.is_empty())
                 });
                 added.push(span.source.clone());
-                patches.push(SourcePatch::primary(
+                let patch = SourcePatch::primary(
                     span.source,
                     document.encoding().encode_fragment(&replacement)?,
-                ));
+                );
+                if visible == " " {
+                    document.protect_url_before_reference(span.formatted.start, patch, patches)?;
+                } else {
+                    patches.push(patch);
+                }
                 if added.len() > 64 {
                     patched = OverlapIndex::new(patches.iter().map(|patch| patch.range.clone()));
                     added.clear();

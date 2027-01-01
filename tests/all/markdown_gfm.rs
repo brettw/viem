@@ -166,6 +166,59 @@ fn autolinks_resolve_and_stop_at_punctuation() {
 }
 
 #[test]
+fn autolinks_keep_underscores_in_queries_and_fragments_without_a_path() {
+    for prefix in [
+        "https://example.com?q=",
+        "http://example.com#",
+        "www.example.com:8080?name=",
+    ] {
+        let source = format!("({prefix}ab).");
+        let mut doc = open(&source);
+        doc.insert(prefix.len() + 2, "_").unwrap();
+        let url = format!("{prefix}a_b");
+        let expected = format!("({url}).");
+        let destination = if url.starts_with("www.") {
+            format!("http://{url}")
+        } else {
+            url.clone()
+        };
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+        let reopened = open(&expected);
+        for view in [&doc, &reopened] {
+            assert_eq!(view.owned_text(), expected);
+            let link = view
+                .link_snapshot_at(view.text_point(1).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(link.range, 1..1 + url.len());
+            assert_eq!(link.destination, destination);
+        }
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn autolinks_require_a_valid_domain_before_the_port_query_or_fragment() {
+    for source in [
+        "https://localhost?next=example.com",
+        "http://localhost#note.md",
+        "https://localhost:80.80",
+        "https://ex_ample.com?next=example.org",
+    ] {
+        let doc = open(source);
+        assert_eq!(
+            doc.link_at(doc.text_point(0).unwrap()).unwrap(),
+            None,
+            "{source}"
+        );
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
 fn new_syntax_accepts_edits_reopens_and_undoes_exactly() {
     for source in [
         "~~old~~",

@@ -1744,6 +1744,13 @@ impl<'a> MarkdownBuilder<'a> {
             self.emit_range_with_escapes(start, end);
             return;
         }
+        // A pipe cell has its own inline input. Its opening pipe must not
+        // disqualify an address just because the cell has no padding.
+        let origin = if self.in_table && depth == 0 {
+            start
+        } else {
+            0
+        };
         let mut at = start;
         while at < end {
             if self.in_table && self.source_text[at..].starts_with('\\') {
@@ -1868,9 +1875,16 @@ impl<'a> MarkdownBuilder<'a> {
             }
 
             if let Some((finish, _)) = (self.link_label_depth == 0)
-                .then(|| super::super::markdown_syntax::autolink(self.source_text, at, end))
+                .then(|| {
+                    super::super::markdown_syntax::autolink(
+                        &self.source_text[origin..],
+                        at - origin,
+                        end - origin,
+                    )
+                })
                 .flatten()
             {
+                let finish = origin + finish;
                 let output = self.output.len();
                 self.emit_range(at, finish);
                 self.styles.push(StyleSpan {
@@ -2274,12 +2288,30 @@ pub(crate) fn escape_markdown_prose_in_encoding(
 ) -> String {
     let mut escaped = String::with_capacity(text.len());
     let mut at = 0;
-    for literal in super::super::markdown_syntax::autolink_literal_ranges(prefix, text) {
+    let literals = super::super::markdown_syntax::autolink_literal_ranges(prefix, text);
+    // When a reference is typed in pieces, its '&' may already be literal
+    // source. Protect the new semicolon if it would decode that prose.
+    if text.starts_with(';') && !literals.first().is_some_and(|range| range.start == 0) {
+        if let Some((_, name)) = prefix.and_then(|word| word.rsplit_once('&')) {
+            if name.len() <= 32
+                && !name.contains(';')
+                && super::super::html::markdown_reference(&format!("&{name};")).is_some()
+            {
+                escaped.push('\\');
+            }
+        }
+    }
+    for literal in literals {
         escaped.push_str(&escape_markdown_insert_in_encoding(
             &text[at..literal.start],
             encoding,
         ));
-        escaped.push_str(&text[literal.clone()]);
+        let address = &text[literal.clone()];
+        if encoding == super::super::Encoding::Latin1 && !address.is_ascii() {
+            escaped.push_str(&markdown_character_references(address, encoding));
+        } else {
+            escaped.push_str(address);
+        }
         at = literal.end;
     }
     escaped.push_str(&escape_markdown_insert_in_encoding(&text[at..], encoding));

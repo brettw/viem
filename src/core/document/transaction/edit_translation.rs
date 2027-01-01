@@ -347,7 +347,14 @@ impl Document {
         let mut patches = Vec::new();
         let mut rich_edits = Vec::new();
         for (edit, payload) in edits {
-            if let Some(translated) = self.translate_source_edit(edit, payload)? {
+            if let Some(mut translated) = self.translate_source_edit(edit, payload)? {
+                if self.format().is_markdown() && !edit.replacement.contains(['\n', '\r']) {
+                    self.repair_markdown_url_boundary(
+                        edit,
+                        payload.and_then(|edit| edit.boundary_affinity),
+                        &mut translated,
+                    )?;
+                }
                 patches.extend(translated);
             } else {
                 rich_edits.push((

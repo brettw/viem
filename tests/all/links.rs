@@ -22,6 +22,92 @@ fn destination(document: &Document, offset: usize) -> Option<String> {
         .unwrap()
 }
 
+fn exported_html(document: &Document) -> String {
+    String::from_utf8(document.prepare_html_export().render().unwrap()).unwrap()
+}
+
+#[test]
+fn autolink_edits_keep_literal_label_offsets() {
+    use crate::markdown_test_support::EncodedFixture;
+    use viem_core::document::FileFormat;
+    for (open, close) in [("", ""), ("<", ">")] {
+        for url in [
+            "https://example.test/a*b*c",
+            "https://example.test/?x=1&amp;y=2",
+        ] {
+            let source = format!("see {open}{url}{close}");
+            let fixture = EncodedFixture {
+                encoding: Encoding::Utf8,
+                file_format: FileFormat::Unix,
+                bom: false,
+            };
+            let mut doc = fixture.open(&source);
+            let at = "see ".len() + url.len() - 1;
+            let link = doc
+                .link_snapshot_at(doc.text_point(at).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(link.text, url);
+            assert_eq!(link.range, "see ".len()..at + 1);
+            doc.insert(at, "X").unwrap();
+            let mut edited = url.to_owned();
+            edited.insert(url.len() - 1, 'X');
+            assert_eq!(doc.owned_text(), format!("see {edited}"));
+            assert_eq!(destination(&doc, at), Some(edited.clone()));
+            let expected = format!("see {open}{edited}{close}");
+            fixture.assert_history(&mut doc, source.as_bytes(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn autolink_targets_stop_at_the_cell_edge_in_lookup_and_export() {
+    use crate::markdown_test_support::EncodedFixture;
+    use viem_core::document::FileFormat;
+    let url = "https://example.test/café";
+    let source = format!("| A | B |\n| - | - |\n| {url}|next|");
+    for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Latin1] {
+        let fixture = EncodedFixture {
+            encoding,
+            file_format: FileFormat::Dos,
+            bom: encoding != Encoding::Latin1,
+        };
+        let doc = fixture.open(&source);
+        let at = doc.owned_text().find(url).unwrap();
+        assert_eq!(destination(&doc, at).as_deref(), Some(url));
+        assert_eq!(destination(&doc, at + url.len()), None);
+        let html = exported_html(&doc);
+        assert!(html.contains(&format!("href=\"{url}\"")), "{html}");
+        assert_eq!(doc.source_bytes(), fixture.bytes(&source));
+    }
+}
+
+#[test]
+fn addresses_in_authored_labels_do_not_override_the_exported_destination() {
+    for source in [
+        "[writer@example.com](other.md)",
+        "[*https://example.test/path*](other.md)",
+        "<a href='other.md'>writer@example.com</a>",
+    ] {
+        let doc = document(source, Format::Markdown);
+        assert_eq!(
+            destination(&doc, 0).as_deref(),
+            Some("other.md"),
+            "{source}"
+        );
+        let html = exported_html(&doc);
+        assert!(html.contains("href=\"other.md\""), "{html}");
+        assert!(!html.contains("href=\"mailto:"), "{html}");
+        assert!(!html.contains("href=\"https:"), "{html}");
+    }
+    let doc = document(
+        "[writer@example.com][id]\n\n[id]: other.md",
+        Format::Markdown,
+    );
+    assert_eq!(destination(&doc, 0).as_deref(), Some("other.md"));
+    assert!(!exported_html(&doc).contains("href="));
+}
+
 #[test]
 fn markdown_wysiwyg_shows_only_label_with_link_and_inline_styles() {
     let document = document(

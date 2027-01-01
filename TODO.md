@@ -6,11 +6,6 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 ## Formatted text
 
-- **Share forward and reverse grapheme traversal** across the text tree,
-  hard-line snapshots, commands and word motions. Make the boundary rules for
-  hard breaks and inline objects explicit. Check that splitting an emoji
-  across leaves preserves operator ranges and that counted motions scan long
-  runs of regional indicators in linear time.
 - **Reuse temporary text scans during full reprojection and verification.**
   Bind each scan to its originating projection so callers cannot pair text
   with the wrong revision. Share the scan within one operation and keep it

@@ -197,6 +197,59 @@ fn extended_email_autolinks_allow_digits_and_internal_domain_underscores() {
 }
 
 #[test]
+fn compact_pipe_cells_own_their_autolinks() {
+    let source = "|a|b|c|\n|-|-|-|\n|https://example.com/foo|www.example.com|a_b@example.com|";
+    let doc = document(source, Format::Markdown);
+    assert_eq!(doc.source_bytes(), source.as_bytes());
+    let row = &doc.projection().tables()[0].rows[1];
+    assert_eq!(row.cells.len(), 3);
+    for (cell, expected) in row.cells.iter().zip([
+        "https://example.com/foo",
+        "http://www.example.com",
+        "mailto:a_b@example.com",
+    ]) {
+        let link = doc
+            .link_snapshot_at(doc.text_point(cell.range.start).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(link.range, cell.range);
+        assert_eq!(link.destination, expected);
+    }
+    // A literal pipe has no such boundary, even inside a cell.
+    for source in [
+        "word|https://example.com",
+        "|a|b|\n|-|-|\n|word\\|https://example.com|next|",
+    ] {
+        assert_eq!(
+            destination(&document(source, Format::Markdown), "https"),
+            None
+        );
+    }
+}
+
+#[test]
+fn editing_a_compact_pipe_cell_keeps_url_punctuation_literal() {
+    let source = "|a|b|\n|-|-|\n|left|https://example.com/foobar|";
+    let mut doc = document(source, Format::Markdown);
+    let at = doc.owned_text().find("bar").unwrap();
+    doc.insert(at, "_").unwrap();
+    let saved = source.replace("foobar", "foo_bar");
+    assert_eq!(doc.source_bytes(), saved.as_bytes());
+    let fresh = document(&saved, Format::Markdown);
+    assert_eq!(doc.owned_text(), fresh.owned_text());
+    for view in [&doc, &fresh] {
+        assert_eq!(
+            destination(view, "foo_bar").as_deref(),
+            Some("https://example.com/foo_bar")
+        );
+    }
+    assert!(doc.undo());
+    assert_eq!(doc.source_bytes(), source.as_bytes());
+    assert!(doc.redo());
+    assert_eq!(doc.source_bytes(), saved.as_bytes());
+}
+
+#[test]
 fn unmatched_url_parentheses_are_trimmed_in_bounded_opening_time() {
     let source = format!("http://example.com/{}", ")".repeat(128_000));
     let started = std::time::Instant::now();

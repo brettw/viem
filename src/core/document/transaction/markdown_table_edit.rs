@@ -1002,7 +1002,11 @@ impl Document {
 
     /// Cell text following `preceding` on its row (see
     /// `autolink_literal_ranges`); later lines follow a `<br>`.
-    fn table_literal_text_after(&self, preceding: Option<&str>, text: &str) -> String {
+    pub(in crate::document) fn table_literal_text_after(
+        &self,
+        preceding: Option<&str>,
+        text: &str,
+    ) -> String {
         // CRLF and lone CR pasted from other apps break lines like LF.
         text.split("\r\n")
             .flat_map(|part| part.split(['\n', '\r']))
@@ -1970,10 +1974,12 @@ impl Document {
                     (reference, literal)
                 };
                 if self.table_source_text(source.clone())? == from {
-                    supporting.push(SourcePatch::primary(
-                        source,
-                        self.encoding().encode_fragment(to)?,
-                    ));
+                    let patch = SourcePatch::primary(source, self.encoding().encode_fragment(to)?);
+                    if protect && at == left {
+                        self.protect_url_before_reference(at, patch, &mut supporting)?;
+                    } else {
+                        supporting.push(patch);
+                    }
                 }
             }
             Ok(())

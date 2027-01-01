@@ -656,35 +656,49 @@ impl Document {
         source_at: usize,
         text: &str,
     ) -> Result<String, DocumentError> {
-        let mut escaped = escape_markdown_prose_in_encoding(
-            self.autolink_prefix(source_at)?.as_deref(),
+        self.escape_markdown_with_prefix(
+            source_at,
             text,
-            self.encoding(),
-        );
-        if self.format() == Format::Markdown {
-            let tables = self.projection().tables();
-            let cell = tables
+            self.autolink_prefix(source_at)?.as_deref(),
+        )
+    }
+
+    pub(in crate::document) fn markdown_cell_at_source(
+        &self,
+        source_at: usize,
+    ) -> Option<&super::super::MarkdownTableCell> {
+        let tables = self.projection().tables();
+        let table = tables.get(
+            tables
                 .partition_point(|table| table.source_range.start <= source_at)
-                .checked_sub(1)
-                .and_then(|index| tables.get(index))
-                .filter(|table| source_at <= table.source_range.end)
-                .and_then(|table| {
-                    table
-                        .rows
-                        .partition_point(|row| row.source_range.start <= source_at)
-                        .checked_sub(1)
-                        .and_then(|index| table.rows.get(index))
-                })
-                .and_then(|row| {
-                    row.cells.get(
-                        row.cells
-                            .partition_point(|cell| cell.source_range.end < source_at),
-                    )
-                })
-                .filter(|cell| {
-                    cell.source_range.start <= source_at && source_at <= cell.source_range.end
-                });
-            if let Some(cell) = cell {
+                .checked_sub(1)?,
+        )?;
+        if source_at > table.source_range.end {
+            return None;
+        }
+        let row = table.rows.get(
+            table
+                .rows
+                .partition_point(|row| row.source_range.start <= source_at)
+                .checked_sub(1)?,
+        )?;
+        let index = row
+            .cells
+            .partition_point(|cell| cell.source_range.end < source_at);
+        row.cells.get(index).filter(|cell| {
+            cell.source_range.start <= source_at && source_at <= cell.source_range.end
+        })
+    }
+
+    pub(in crate::document) fn escape_markdown_with_prefix(
+        &self,
+        source_at: usize,
+        text: &str,
+        prefix: Option<&str>,
+    ) -> Result<String, DocumentError> {
+        let mut escaped = escape_markdown_prose_in_encoding(prefix, text, self.encoding());
+        if self.format() == Format::Markdown {
+            if let Some(cell) = self.markdown_cell_at_source(source_at) {
                 escaped = escaped.replace('|', "\\|").replace('\n', "<br>");
                 if source_at == cell.source_range.start || source_at == cell.source_range.end {
                     let leading = escaped.len() - escaped.trim_start_matches([' ', '\t']).len();
@@ -713,6 +727,10 @@ impl Document {
             .source_hard_lines
             .get(line)
             .ok_or(DocumentError::AmbiguousProjection)?;
+        // Past the line-prefix budget an unbroken word is still evidence
+        // that a '-' or '+' cannot begin a list. A needless escape would
+        // become literal text in a URL.
+        let within_word = prefix.is_none_or(|word| word.ends_with(|ch: char| !ch.is_whitespace()));
         let prefix = if source_at - physical.start <= 128 {
             let bytes = self
                 .state()
@@ -722,8 +740,6 @@ impl Document {
             self.encoding().decode_region(&bytes, physical.start)?.text
         } else {
             // No whole-line prefix scan for late edits in a giant source line.
-            // Escaping punctuation authored at this boundary is semantically
-            // harmless even when the inaccessible prefix was ordinary prose.
             String::new()
         };
         let mut body_start = super::super::markdown_quotes::prefix(&prefix);
@@ -804,7 +820,7 @@ impl Document {
             }
         }
         let prefix = body_prefix.trim_start_matches([' ', '\t']);
-        if prefix.is_empty() {
+        if prefix.is_empty() && !(source_at - physical.start > 128 && within_word) {
             let whitespace = escaped.len() - escaped.trim_start_matches([' ', '\t']).len();
             let body = &escaped[whitespace..];
             let digits = body.bytes().take_while(u8::is_ascii_digit).count();
@@ -820,7 +836,7 @@ impl Document {
             if let Some(at) = punctuation {
                 escaped.insert(at, '\\');
             }
-        } else if prefix.len() <= 9
+        } else if (1..=9).contains(&prefix.len())
             && prefix.bytes().all(|byte| byte.is_ascii_digit())
             && escaped.starts_with(['.', ')'])
         {
@@ -832,10 +848,9 @@ impl Document {
         Ok(escaped)
     }
 
-    /// The source from the last whitespace or `<` before `source_at` on its
-    /// physical line, which decides whether an insertion there continues or
-    /// begins an extended autolink. `None` means an unbroken run longer than
-    /// the bounded scan.
+    /// The source from the last whitespace or `<` in this line or pipe cell
+    /// decides whether an insertion continues or begins an extended autolink.
+    /// `None` means an unbroken run longer than the bounded scan.
     pub(in crate::document) fn autolink_prefix(
         &self,
         source_at: usize,
@@ -848,9 +863,15 @@ impl Document {
         else {
             return Ok(None);
         };
+        let origin = self
+            .markdown_cell_at_source(source_at)
+            .filter(|cell| cell.html.is_none())
+            .map_or(physical.start, |cell| {
+                cell.source_range.start.max(physical.start)
+            });
         let mut start = source_at
             .saturating_sub(MAX_AUTOLINK_PREFIX_BYTES)
-            .max(physical.start);
+            .max(origin);
         if matches!(
             self.encoding(),
             super::super::Encoding::Utf16Le | super::super::Encoding::Utf16Be
@@ -863,12 +884,19 @@ impl Document {
             .bytes_in(start..source_at)
             .ok_or(DocumentError::AmbiguousProjection)?;
         let prefix = self.encoding().decode_region(&bytes, start)?.text;
-        Ok(
-            match prefix.rfind(|c: char| c.is_whitespace() || c == '<') {
-                Some(at) => Some(prefix[at..].to_owned()),
-                None => (start == physical.start).then_some(prefix),
-            },
-        )
+        match prefix.rfind(|c: char| c.is_whitespace() || c == '<') {
+            Some(at) => {
+                let word = &prefix[at..];
+                if word.starts_with('<') && !word.contains('>') {
+                    if let Some(url) = self.literal_url_prefix(source_at)? {
+                        return Ok(Some(url));
+                    }
+                }
+                Ok(Some(word.to_owned()))
+            }
+            None if start == origin => Ok(Some(prefix)),
+            None => self.literal_url_prefix(source_at),
+        }
     }
 
     pub(in crate::document) fn prepare_formatted_payload_edits(

@@ -22,7 +22,7 @@ pub const FORMATTED_TEXT_LEAF_BYTES: usize = 4 * 1024;
 /// Separate backing chunks cap storage pinned by a surviving sliced leaf.
 pub(crate) const FORMATTED_TEXT_BUFFER_BYTES: usize = 64 * 1024;
 
-pub(super) fn is_regional_indicator(ch: char) -> bool {
+fn is_regional_indicator(ch: char) -> bool {
     matches!(ch, '\u{1f1e6}'..='\u{1f1ff}')
 }
 
@@ -234,6 +234,145 @@ impl NodeAggregate for Node {
 #[derive(Clone, Debug, Default)]
 pub struct FormattedTextTree {
     root: Option<Arc<Node>>,
+}
+
+/// One step in formatted UTF-8, in document order even for a reverse scan.
+pub(crate) struct Grapheme<'a> {
+    pub range: Range<usize>,
+    pub first: char,
+    tree: &'a FormattedTextTree,
+}
+
+impl Grapheme<'_> {
+    /// Most needles are single scalars. Compare longer ones directly across
+    /// leaves without copying even a very large combining sequence.
+    pub(crate) fn matches(&self, needle: &str) -> bool {
+        needle.len() == self.range.len()
+            && needle.starts_with(self.first)
+            && (needle.len() == self.first.len_utf8()
+                || matches_bytes(
+                    self.tree.root.as_ref().unwrap(),
+                    self.range.start,
+                    needle.as_bytes(),
+                ))
+    }
+}
+
+/// Walk between two scalar boundaries in either order. The ends clip the
+/// traversal, but Unicode context always comes from the original tree.
+pub(super) struct GraphemeScan<'a> {
+    tree: &'a FormattedTextTree,
+    at: usize,
+    limit: usize,
+    leaf: &'a str,
+    start: usize,
+    indicator_break: Option<bool>,
+}
+
+impl<'a> GraphemeScan<'a> {
+    pub(super) fn new(tree: &'a FormattedTextTree, at: usize, limit: usize) -> Self {
+        Self {
+            tree,
+            at,
+            limit,
+            leaf: "",
+            start: 0,
+            indicator_break: None,
+        }
+    }
+
+    /// Return the scalar about to be crossed. Seek only on entering a leaf.
+    fn peek(&mut self, forward: bool) -> char {
+        let edge = if forward {
+            self.start + self.leaf.len()
+        } else {
+            self.start
+        };
+        if self.leaf.is_empty() || self.at == edge {
+            let root = self.tree.root.as_ref().expect("nonempty traversal");
+            let (leaf, start) = if forward {
+                leaf_at_or_after(root, self.at, 0)
+            } else {
+                leaf_before_or_at(root, self.at, 0)
+            };
+            self.leaf = leaf.text();
+            self.start = start;
+        }
+        let local = self.at - self.start;
+        if forward {
+            self.leaf[local..].chars().next().unwrap()
+        } else {
+            self.leaf[..local].chars().next_back().unwrap()
+        }
+    }
+
+    fn boundary(&mut self, left: char, right: char) -> Result<bool, FormattedTextError> {
+        // GB12/GB13 alternate at consecutive RI pairs in *either* direction.
+        // Resolve the first pair against the tree, even when starting midway
+        // through a run. A non-pair restores ordinary rules (Prepend, Extend).
+        let pair = is_regional_indicator(left) && is_regional_indicator(right);
+        let previous = self.indicator_break.take();
+        let boundary = if let (true, Some(previous)) = (pair, previous) {
+            !previous
+        } else if left.is_ascii() && right.is_ascii() {
+            (left, right) != ('\r', '\n')
+        } else if self.at == self.start + self.leaf.len() {
+            // Reverse traversal just entered the preceding leaf.
+            self.tree.is_grapheme_boundary(self.at)?
+        } else {
+            self.tree.boundary_in_leaf(self.at, self.leaf, self.start)?
+        };
+        self.indicator_break = pair.then_some(boundary);
+        Ok(boundary)
+    }
+
+    fn step(
+        &mut self,
+        force: impl Fn(usize, char, char) -> bool,
+    ) -> Result<Option<Grapheme<'a>>, FormattedTextError> {
+        let origin = self.at;
+        if origin == self.limit {
+            return Ok(None);
+        }
+        let forward = origin < self.limit;
+        let mut current = self.peek(forward);
+        let mut first = current;
+        loop {
+            if forward {
+                self.at += current.len_utf8();
+            } else {
+                first = current;
+                self.at -= current.len_utf8();
+            }
+            if self.at == self.limit {
+                break;
+            }
+            let adjacent = self.peek(forward);
+            let (left, right) = if forward {
+                (current, adjacent)
+            } else {
+                (adjacent, current)
+            };
+            if self.boundary(left, right)? || force(self.at, left, right) {
+                break;
+            }
+            current = adjacent;
+        }
+        let range = origin.min(self.at)..origin.max(self.at);
+        super::work_statistics::record(|stats| stats.command_grapheme_scan_bytes += range.len());
+        Ok(Some(Grapheme {
+            range,
+            first,
+            tree: self.tree,
+        }))
+    }
+
+    pub(super) fn items(
+        mut self,
+        force: impl Fn(usize, char, char) -> bool + 'a,
+    ) -> impl Iterator<Item = Grapheme<'a>> + 'a {
+        std::iter::from_fn(move || self.step(&force).expect("scalar-aligned formatted text"))
+    }
 }
 
 /// Disposable cache identity that keeps no text or child nodes alive. The weak
@@ -944,18 +1083,27 @@ impl FormattedTextTree {
 
         let root = self.root.as_ref().expect("interior offset has a root");
         let (leaf, chunk_start) = leaf_at_or_after(root, offset, 0);
+        self.boundary_in_leaf(offset, leaf.text(), chunk_start)
+    }
+
+    fn boundary_in_leaf(
+        &self,
+        offset: usize,
+        chunk: &str,
+        chunk_start: usize,
+    ) -> Result<bool, FormattedTextError> {
         let mut cursor = GraphemeCursor::new(offset, self.byte_len(), true);
         loop {
-            match cursor.is_boundary(leaf.text(), chunk_start) {
+            match cursor.is_boundary(chunk, chunk_start) {
                 Ok(boundary) => return Ok(boundary),
                 Err(GraphemeIncomplete::PreContext(end)) => {
                     // Regional indicators need only the preceding run's parity.
                     // GraphemeCursor accumulates it across borrowed chunks, so
                     // even an isolated lookup never copies the run.
-                    if !leaf.text()[offset - chunk_start..].starts_with(is_regional_indicator) {
+                    if !chunk[offset - chunk_start..].starts_with(is_regional_indicator) {
                         break;
                     }
-                    let (previous, start) = leaf_before_or_at(root, end, 0);
+                    let (previous, start) = leaf_before_or_at(self.root.as_ref().unwrap(), end, 0);
                     super::work_statistics::record(|stats| {
                         stats.command_grapheme_scan_bytes += end - start;
                     });
@@ -969,9 +1117,12 @@ impl FormattedTextTree {
         // (an emoji ZWJ sequence split after its joiner, for example), so
         // segment one contiguous window instead, widening it until the
         // cursor no longer asks for earlier text.
-        let after = self
-            .next_char_boundary(offset)?
-            .ok_or(FormattedTextError::UnicodeBoundaryResolutionFailed)?;
+        let after = offset
+            + chunk[offset - chunk_start..]
+                .chars()
+                .next()
+                .unwrap()
+                .len_utf8();
         let mut reach = 64usize;
         loop {
             let mut start = offset.saturating_sub(reach);
@@ -995,89 +1146,31 @@ impl FormattedTextTree {
         }
     }
 
-    /// Return the next extended-grapheme boundary without flattening the
-    /// tree. Work is proportional to the local grapheme context plus tree
-    /// descent, including deliberately long combining/RI sequences.
     pub(crate) fn next_grapheme_boundary(
         &self,
         offset: usize,
     ) -> Result<Option<usize>, FormattedTextError> {
-        self.validate_offset(offset)?;
-        if !self.is_char_boundary(offset)? {
-            return Err(FormattedTextError::NotCharBoundary(offset));
-        }
-        let mut candidate = offset;
-        loop {
-            let Some(next) = self.next_char_boundary(candidate)? else {
-                return Ok(None);
-            };
-            candidate = next;
-            if self.is_grapheme_boundary(candidate)? {
-                return Ok(Some(candidate));
-            }
-        }
+        self.grapheme_boundary_toward(offset, self.byte_len(), |_, _, _| false)
     }
 
-    /// Return the preceding extended-grapheme boundary without flattening the
-    /// tree.
     pub(crate) fn previous_grapheme_boundary(
         &self,
         offset: usize,
     ) -> Result<Option<usize>, FormattedTextError> {
-        self.validate_offset(offset)?;
+        self.grapheme_boundary_toward(offset, 0, |_, _, _| false)
+    }
+
+    pub(super) fn grapheme_boundary_toward(
+        &self,
+        offset: usize,
+        limit: usize,
+        force: impl Fn(usize, char, char) -> bool,
+    ) -> Result<Option<usize>, FormattedTextError> {
         if !self.is_char_boundary(offset)? {
             return Err(FormattedTextError::NotCharBoundary(offset));
         }
-        let mut candidate = offset;
-        loop {
-            let Some(previous) = self.previous_char_boundary(candidate)? else {
-                return Ok(None);
-            };
-            candidate = previous;
-            if self.is_grapheme_boundary(candidate)? {
-                return Ok(Some(candidate));
-            }
-        }
-    }
-
-    fn next_char_boundary(&self, offset: usize) -> Result<Option<usize>, FormattedTextError> {
-        self.validate_offset(offset)?;
-        if offset == self.byte_len() {
-            return Ok(None);
-        }
-        let root = self.root.as_ref().expect("a non-EOF offset has a root");
-        let (leaf, start) = leaf_at_or_after(root, offset, 0);
-        let local = offset
-            .checked_sub(start)
-            .ok_or(FormattedTextError::ArithmeticOverflow)?;
-        let scalar = leaf.text()[local..]
-            .chars()
-            .next()
-            .ok_or(FormattedTextError::UnicodeBoundaryResolutionFailed)?;
-        offset
-            .checked_add(scalar.len_utf8())
-            .map(Some)
-            .ok_or(FormattedTextError::ArithmeticOverflow)
-    }
-
-    fn previous_char_boundary(&self, offset: usize) -> Result<Option<usize>, FormattedTextError> {
-        self.validate_offset(offset)?;
-        if offset == 0 {
-            return Ok(None);
-        }
-        let root = self.root.as_ref().expect("a nonzero offset has a root");
-        let (leaf, start) = leaf_before_or_at(root, offset, 0);
-        let local = offset
-            .checked_sub(start)
-            .ok_or(FormattedTextError::ArithmeticOverflow)?;
-        let scalar = leaf.text()[..local]
-            .chars()
-            .next_back()
-            .ok_or(FormattedTextError::UnicodeBoundaryResolutionFailed)?;
-        offset
-            .checked_sub(scalar.len_utf8())
-            .map(Some)
-            .ok_or(FormattedTextError::ArithmeticOverflow)
+        let mut scan = GraphemeScan::new(self, offset, limit);
+        Ok(scan.step(force)?.map(|_| scan.at))
     }
 
     /// Return the byte boundary at the start of a zero-based hard line.
@@ -2509,6 +2602,8 @@ mod tests {
             "👩\u{200d}👧",
             "👩\u{200d}👩\u{200d}👦",
             "🇯🇵🇺🇸",
+            "क\u{94d}क",
+            "\u{600}🇦🇧🇨\u{301}",
             "e\u{301}\u{302}",
             "\r\n",
         ] {
@@ -2520,6 +2615,22 @@ mod tests {
                 let tree = FormattedTextTree::try_from_text(text.as_str()).unwrap();
                 assert!(tree.leaf_count() > 1);
                 let expected: Vec<_> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+                let from = fill - 1;
+                let ranges: Vec<_> = text
+                    .grapheme_indices(true)
+                    .filter(|(at, _)| *at >= from)
+                    .map(|(at, g)| at..at + g.len())
+                    .collect();
+                for (start, end) in [(from, text.len()), (text.len(), from)] {
+                    let mut actual: Vec<_> = GraphemeScan::new(&tree, start, end)
+                        .items(|_, _, _| false)
+                        .map(|item| item.range)
+                        .collect();
+                    if start > end {
+                        actual.reverse();
+                    }
+                    assert_eq!(actual, ranges, "{cluster:?} shifted {shift}, from {start}");
+                }
                 for offset in fill - 1..=text.len() {
                     if !text.is_char_boundary(offset) {
                         continue;
