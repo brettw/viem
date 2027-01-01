@@ -206,10 +206,15 @@ fn visual_text_object_prefixes_preserve_the_viewport_until_the_object_is_resolve
 fn invalid_visual_prefix_completions_preserve_the_viewport_and_following_motion_target() {
     for mode in [Mode::VisualCharacter, Mode::VisualLine] {
         for prefix in ["g", "z", "f", "T", "`", "'", "i", "a"] {
-            let completions: &[Key] = if matches!(prefix, "f" | "T") {
-                &[Key::Tab]
-            } else {
-                &[Key::Tab, Key::Char('!')]
+            let completions: &[Key] = match prefix {
+                "f" | "T" => &[Key::Tab],
+                "z" => &[
+                    Key::Tab,
+                    Key::Char('!'),
+                    Key::DocumentStart,
+                    Key::DocumentEnd,
+                ],
+                _ => &[Key::Tab, Key::Char('!')],
             };
             for &completion in completions {
                 let (mut core, view) = scrolled_source(mode);

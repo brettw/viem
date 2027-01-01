@@ -638,6 +638,52 @@ fn native_control_word_key_matches_the_same_mapping_as_control_notation() {
     assert_eq!(c.mode(), Mode::Normal);
 }
 #[test]
+fn select_block_replacement_writes_the_removed_rectangle_to_the_primary_clipboard() {
+    use viem_core::command::clipboard::{ClipboardCommandContext, ClipboardTarget};
+    use viem_core::command::RegisterKind;
+    use viem_core::layout::MockTextMeasurementProvider;
+    use viem_core::{Core, CoreEvent};
+
+    let mut core = Core::new(doc("abc\ndef"));
+    let view = core.add_view(MockTextMeasurementProvider::new(), 400., 200.);
+    let send = |core: &mut Core<_>, input| {
+        let clipboard = ClipboardCommandContext::new().with_write(ClipboardTarget::Primary);
+        core.handle(view, CoreEvent::InputWithClipboard { input, clipboard })
+            .unwrap()
+            .command
+            .unwrap()
+    };
+    for input in [
+        InputEvent::key('g'),
+        InputEvent::Key(Key::Ctrl('h')),
+        InputEvent::Key(shifted(NavigationKey::Down)),
+        InputEvent::Key(Key::Ctrl('r')),
+        InputEvent::key('*'),
+        InputEvent::text("Z"),
+    ] {
+        let output = send(&mut core, input);
+        assert!(output.clipboard_writes.is_empty());
+    }
+    assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
+    assert_eq!(core.document().source_bytes(), b"abc\ndef");
+    let output = send(&mut core, InputEvent::Key(Key::Escape));
+    assert_eq!(output.clipboard_writes.len(), 1);
+    let write = &output.clipboard_writes[0];
+    assert_eq!(write.target(), ClipboardTarget::Primary);
+    assert_eq!(write.content().plain_text(), "a\nd");
+    assert_eq!(write.content().to_register().kind, RegisterKind::Blockwise);
+    assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+    assert_eq!(core.document().source_bytes(), b"Zbc\nZef");
+
+    core.handle(view, CoreEvent::Input(InputEvent::key('u')))
+        .unwrap();
+    assert_eq!(core.document().source_bytes(), b"abc\ndef");
+    core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
+        .unwrap();
+    assert_eq!(core.document().source_bytes(), b"Zbc\nZef");
+}
+
+#[test]
 fn temporary_visual_copy_retains_forward_and_reversed_select_block_geometry() {
     use viem_core::layout::MockTextMeasurementProvider;
     use viem_core::{Core, CoreEvent};
