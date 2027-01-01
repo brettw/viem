@@ -91,7 +91,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         while at < prefix_end {
             control.checkpoint()?;
             let end = (at + MAX_SHAPE_FRAGMENT_BYTES).min(prefix_end);
-            let mut fragment = self.shape_unwrapped_fragment(
+            let (mut fragment, input) = self.shape_unwrapped_fragment(
                 document_id,
                 revision,
                 tree,
@@ -105,12 +105,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 view,
                 control,
             )?;
-            let text = tree
-                .slice(at..end)
-                .map_err(|_| LayoutError::InvalidTextOffset(at))?;
+            let text = input.slice(at..end)?;
             (_, advance, _) = self.layout_whitespace_clusters(
                 &mut fragment.clusters,
-                &text,
+                text,
                 at,
                 &view.whitespace,
                 whitespace_unit,

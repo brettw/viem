@@ -4,19 +4,74 @@
 //! operation, plus the time for syntax highlighting to cover the viewport.
 //!
 //! Usage: long_line_perf <scenario> [line_bytes] [json_out]
-//! Scenarios: prose, word, json, js, mixed (short lines around one long line).
+//! Scenarios: prose, word, json, js, mixed (short lines around one long line),
+//! tail (prose with a final short line for paging across a wrap boundary).
 //! Shaping uses the mock provider; results are core costs, not native frames.
 //! `VIEM_LLP_MODES=wrapped` (or `unwrapped`) runs one mode,
 //! `VIEM_LLP_TYPE_REPEAT=n` repeats the typed text, and `VIEM_PERF_TRACE=1`
 //! prints every operation of at least 50 ms.
 use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 use viem_core::command::{InputEvent, Key};
+use viem_core::document::measure_document_work;
 use viem_core::document::syntax::detection::LanguageSelection;
-use viem_core::layout::MockTextMeasurementProvider;
+use viem_core::layout::{
+    MeasurementEnvironmentId, MeasurementError, MetricsGeneration, MockTextMeasurementProvider,
+    RenderRunPolicy, ShapeRequest, ShapedFragment, TextMeasurementProvider,
+};
 use viem_core::{Core, CoreEvent, Document, Encoding, Format, ViewId};
 
-type Editor = Core<MockTextMeasurementProvider>;
+#[derive(Default)]
+struct Provider {
+    inner: MockTextMeasurementProvider,
+    bytes: Arc<AtomicUsize>,
+}
+impl TextMeasurementProvider for Provider {
+    fn measurement_environment_id(&self) -> MeasurementEnvironmentId {
+        self.inner.measurement_environment_id()
+    }
+    fn metrics_generation(&self) -> MetricsGeneration {
+        self.inner.metrics_generation()
+    }
+    fn render_run_policy(&self) -> Option<RenderRunPolicy> {
+        self.inner.render_run_policy()
+    }
+    fn shape_batch(
+        &mut self,
+        requests: &[ShapeRequest<'_>],
+    ) -> Result<Vec<ShapedFragment>, MeasurementError> {
+        self.bytes.fetch_add(
+            requests
+                .iter()
+                .map(|request| request.text.len())
+                .sum::<usize>(),
+            Ordering::Relaxed,
+        );
+        self.inner.shape_batch(requests)
+    }
+}
+
+// Count all formatted range reads, including repeat visits. Shaping counts
+// only provider payloads, excluding the surrounding context.
+fn measure<T>(bytes: &AtomicUsize, operation: impl FnOnce() -> T) -> (T, Value) {
+    bytes.store(0, Ordering::Relaxed);
+    let start = Instant::now();
+    let (result, work) = measure_document_work(operation);
+    (
+        result,
+        json!({
+            "ms": start.elapsed().as_secs_f64() * 1000.,
+            "formatted_bytes_visited": work.formatted_range_bytes_visited,
+            "shaped_bytes": bytes.load(Ordering::Relaxed),
+        }),
+    )
+}
+
+type Editor = Core<Provider>;
 
 const WIDTH: f32 = 800.;
 const HEIGHT: f32 = 600.;
@@ -128,8 +183,9 @@ fn fixture(scenario: &str, size: usize) -> (String, Format, &'static str) {
         "tempor",
     ];
     match scenario {
-        "prose" => (
-            fill(size, |i| format!("{} ", WORDS[i % WORDS.len()])) + "\n",
+        "prose" | "tail" => (
+            fill(size, |i| format!("{} ", WORDS[i % WORDS.len()]))
+                + if scenario == "tail" { "\ntail" } else { "\n" },
             Format::PlainText,
             "probe.txt",
         ),
@@ -192,15 +248,21 @@ fn main() {
         }
         let mut section = serde_json::Map::new();
         let started = Instant::now();
-        let view = core.add_view(MockTextMeasurementProvider::new(), WIDTH, HEIGHT);
-        if !wrap {
-            core.handle(view, CoreEvent::SetWrap(false)).unwrap();
-        }
-        if long_line > 0 {
-            key(&mut core, view, Key::Char(':'));
-            text(&mut core, view, &(long_line + 1).to_string());
-            key(&mut core, view, Key::Enter);
-        }
+        let provider = Provider::default();
+        let bytes = provider.bytes.clone();
+        let (view, first) = measure(&bytes, || {
+            let view = core.add_view(provider, WIDTH, HEIGHT);
+            if !wrap {
+                core.handle(view, CoreEvent::SetWrap(false)).unwrap();
+            }
+            if long_line > 0 {
+                key(&mut core, view, Key::Char(':'));
+                text(&mut core, view, &(long_line + 1).to_string());
+                key(&mut core, view, Key::Enter);
+            }
+            view
+        });
+        section.insert("first_view_work".into(), first);
         section.insert(
             "first_view_ms".into(),
             json!(started.elapsed().as_secs_f64() * 1000.),
@@ -235,18 +297,23 @@ fn main() {
             );
             let mut jumps = Series::default();
             let mut visible_syntax = Series::default();
+            let mut jump_work = Vec::new();
             for fraction in [0.5, 1.0, 0.25, 0.75, 0.0, 1.0] {
                 let left = maximum * fraction;
-                time(&mut jumps, "scrollbar jump", || {
-                    core.handle(view, CoreEvent::SetViewportOrigin { left, top: None })
-                        .unwrap()
+                let (_, work) = measure(&bytes, || {
+                    time(&mut jumps, "scrollbar jump", || {
+                        core.handle(view, CoreEvent::SetViewportOrigin { left, top: None })
+                            .unwrap()
+                    })
                 });
+                jump_work.push(work);
                 if syntax {
                     visible_syntax
                         .0
                         .push(settle_visible_syntax(&mut core, view));
                 }
             }
+            section.insert("jump_work".into(), json!(jump_work));
             section.insert("horizontal_jump".into(), jumps.summary());
             if syntax {
                 section.insert("jump_visible_syntax".into(), visible_syntax.summary());
@@ -287,20 +354,38 @@ fn main() {
                 json!(state.maximum_top().is_some()),
             );
             let mut jumps = Series::default();
+            let mut jump_work = Vec::new();
             for fraction in [0.5, 1.0, 0.25, 0.75, 0.0, 1.0] {
                 let top = maximum * fraction;
-                time(&mut jumps, "scrollbar jump", || {
-                    core.handle(
-                        view,
-                        CoreEvent::SetViewportOrigin {
-                            left: 0.,
-                            top: Some(top),
-                        },
-                    )
-                    .unwrap()
+                let (_, work) = measure(&bytes, || {
+                    time(&mut jumps, "scrollbar jump", || {
+                        core.handle(
+                            view,
+                            CoreEvent::SetViewportOrigin {
+                                left: 0.,
+                                top: Some(top),
+                            },
+                        )
+                        .unwrap()
+                    })
                 });
+                jump_work.push(work);
             }
+            section.insert("jump_work".into(), json!(jump_work));
             section.insert("vertical_jump".into(), jumps.summary());
+            let (_, end) = measure(&bytes, || {
+                key(&mut core, view, Key::Char('G'));
+                key(&mut core, view, Key::Char('$'));
+            });
+            section.insert("to_end".into(), end);
+            let (_, past) = measure(&bytes, || key(&mut core, view, Key::Ctrl('f')));
+            section.insert("page_past_end".into(), past);
+            let mut back = Vec::new();
+            for _ in 0..3 {
+                let (_, work) = measure(&bytes, || key(&mut core, view, Key::Ctrl('b')));
+                back.push(work);
+            }
+            section.insert("page_back_from_end".into(), json!(back));
             let mut page = Series::default();
             key(&mut core, view, Key::Char('g'));
             key(&mut core, view, Key::Char('g'));

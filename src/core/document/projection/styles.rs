@@ -105,6 +105,15 @@ impl FormattedDocument {
             .map_or(&self.style_sheet, |presentation| &presentation.sheet)
     }
 
+    /// Bound the number of layout spans before materializing their records.
+    /// Nested spans can make the index interval a conservative overestimate.
+    pub(crate) fn layout_style_span_upper_bound(&self, range: &Range<usize>) -> usize {
+        self.styles.overlapping_index_span(range).len()
+            + self.markdown_code_presentation.as_ref().map_or(0, |presentation| {
+                presentation.spans.overlapping_index_span(range).len()
+            })
+    }
+
     pub(crate) fn layout_style_spans_for_region(&self, range: &Range<usize>) -> Vec<StyleSpan> {
         let mut spans = self.style_spans_for_region(range);
         if let Some(presentation) = &self.markdown_code_presentation {

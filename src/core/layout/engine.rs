@@ -85,6 +85,9 @@ pub struct LongLineLayoutCheckpoint {
     pub(super) hard_line_index: usize,
     pub(super) hard_line_range: Range<usize>,
     pub(super) next_text_offset: usize,
+    /// The wrapper may have rejected part of the following word before
+    /// committing the last row. Preserve that input and its shaping context.
+    pub(super) lookahead_bytes: usize,
     pub(super) completed_visual_rows: usize,
     pub(super) completed_height: f32,
     pub(super) cumulative_advance: f64,
@@ -106,6 +109,10 @@ impl LongLineLayoutCheckpoint {
         true
     }
 
+    pub(super) fn dependency_end(&self) -> usize {
+        self.next_text_offset + self.lookahead_bytes
+    }
+
     /// Retarget a disposable composition checkpoint whose consumed prefix is
     /// byte-identical to the source view. Never install it in the base cache.
     pub(crate) fn for_unchanged_prefix(
@@ -115,7 +122,7 @@ impl LongLineLayoutCheckpoint {
     ) -> Option<Self> {
         if (self.whitespace_leading && self.code_wrap_indent > 0.0)
             || full_range.start != self.hard_line_range.start
-            || self.next_text_offset > unchanged_end
+            || self.dependency_end() > unchanged_end
             || self.next_text_offset > full_range.end
         {
             return None;
@@ -1003,6 +1010,9 @@ pub struct RegionalLayoutSnapshot {
     diagnostics: Vec<ShapingDiagnostic>,
     grapheme_boundaries: Vec<usize>,
     work_statistics: LayoutWorkStatistics,
+    // Intermediate wrap positions discovered inside a multi-line viewport.
+    // The coordinator only saves these after successful installation.
+    streamed: VecDeque<LongLineLayoutCheckpoint>,
     horizontal_materialization: Option<HorizontalMaterialization>,
 }
 
@@ -1092,12 +1102,12 @@ impl RegionalLayoutSnapshot {
         &self.diagnostics
     }
 
-    pub fn work_statistics(&self) -> LayoutWorkStatistics {
-        self.work_statistics
+    pub(super) fn take_streamed_checkpoints(&mut self) -> Vec<LongLineLayoutCheckpoint> {
+        std::mem::take(&mut self.streamed).into()
     }
 
-    pub(crate) fn set_work_statistics(&mut self, statistics: LayoutWorkStatistics) {
-        self.work_statistics = statistics;
+    pub fn work_statistics(&self) -> LayoutWorkStatistics {
+        self.work_statistics
     }
 
     /// Hidden collapsed-context lines between independently laid out
@@ -1106,7 +1116,7 @@ impl RegionalLayoutSnapshot {
     pub(crate) fn elided_run(template: &Self, lines: Range<usize>, text: Range<usize>) -> Self {
         let inputs = template
             .lines
-            .first()
+            .last()
             .expect("a laid out region has lines")
             .inputs
             .clone();
@@ -1150,6 +1160,7 @@ impl RegionalLayoutSnapshot {
             lines: vec![Arc::new(record)],
             diagnostics: Vec::new(),
             grapheme_boundaries: Vec::new(),
+            streamed: VecDeque::new(),
             work_statistics: LayoutWorkStatistics::default(),
             horizontal_materialization: None,
         }
@@ -1315,9 +1326,12 @@ impl RegionalLayoutSnapshot {
     }
 
     pub(crate) fn append_adjacent_region(&mut self, following: &Self) {
-        let preceding = self.clone();
-        *self = following.clone();
-        self.prepend_adjacent_region(&preceding);
+        self.append_segment(following.clone());
+    }
+
+    pub(super) fn append_segment(&mut self, mut next: Self) {
+        next.take_prefix(self);
+        *self = next;
     }
 
     /// Join consecutive bounded slices of one wrapped hard line. The later
@@ -1446,6 +1460,19 @@ impl RegionalLayoutSnapshot {
     /// Join the old paragraph's visible tail to the newly inserted paragraph.
     /// Both inputs were captured and shaped independently within bounded slices.
     pub(crate) fn prepend_adjacent_region(&mut self, preceding: &Self) {
+        self.take_prefix(&mut preceding.clone());
+    }
+
+    // Keep the latest region's metadata, but grow the prefix's buffers.
+    // Each source entry moves once, even across many alternating folds.
+    fn take_prefix(&mut self, preceding: &mut Self) {
+        fn join<T>(prefix: &mut Vec<T>, next: &mut Vec<T>) {
+            #[cfg(test)]
+            JOIN_MOVES.set(JOIN_MOVES.get() + next.len());
+            prefix.append(next);
+            std::mem::swap(prefix, next);
+        }
+
         debug_assert_eq!(preceding.hard_lines.end, self.hard_lines.start);
         debug_assert_eq!(preceding.document_id, self.document_id);
         debug_assert_eq!(preceding.document_revision, self.document_revision);
@@ -1467,34 +1494,47 @@ impl RegionalLayoutSnapshot {
             preceding.document_style_revision,
             self.document_style_revision
         );
-        // Joined rows retain their horizontal gaps and their shared source for
-        // logical boundary validation; ordinary rows need no coverage record.
-        if let Some(preceding_sparse) = &preceding.horizontal_materialization {
-            if let Some(sparse) = &mut self.horizontal_materialization {
-                debug_assert!(sparse.text.shares_root_with(&preceding_sparse.text));
-                sparse
-                    .rows
-                    .splice(0..0, preceding_sparse.rows.iter().cloned());
+        if let Some(mut prefix) = preceding.horizontal_materialization.take() {
+            if let Some(next) = &mut self.horizontal_materialization {
+                debug_assert!(next.text.shares_root_with(&prefix.text));
+                join(&mut prefix.rows, &mut next.rows);
             } else {
-                self.horizontal_materialization = Some(preceding_sparse.clone());
+                self.horizontal_materialization = Some(prefix);
             }
         }
         self.hard_lines.start = preceding.hard_lines.start;
-        self.lines.splice(0..0, preceding.lines.iter().cloned());
-        self.paint_runs
-            .splice(0..0, preceding.paint_runs.iter().cloned());
-        self.grapheme_boundaries
-            .extend(preceding.grapheme_boundaries.iter().copied());
-        self.grapheme_boundaries.sort_unstable();
-        self.grapheme_boundaries.dedup();
-        self.diagnostics
-            .splice(0..0, preceding.diagnostics.iter().cloned());
+        self.work_statistics = preceding.work_statistics.merged(self.work_statistics);
+        if !preceding.streamed.is_empty() {
+            preceding.streamed.append(&mut self.streamed);
+            let excess = preceding
+                .streamed
+                .len()
+                .saturating_sub(super::long_line_cache::MAX_CHECKPOINTS);
+            preceding.streamed.drain(..excess);
+            self.streamed = std::mem::take(&mut preceding.streamed);
+        }
+        join(&mut preceding.lines, &mut self.lines);
+        join(&mut preceding.paint_runs, &mut self.paint_runs);
+        join(&mut preceding.diagnostics, &mut self.diagnostics);
+        let prefix = &mut preceding.grapheme_boundaries;
+        if let (Some(last), Some(first)) = (prefix.last(), self.grapheme_boundaries.first()) {
+            debug_assert!(last <= first);
+            if last == first {
+                prefix.pop();
+            }
+        }
+        join(prefix, &mut self.grapheme_boundaries);
     }
 
     /// Caret stops carry no identity, so retained lines stay shared.
     fn rebind_revision(&mut self, revision: LayoutRevision) {
         self.revision = revision;
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static JOIN_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Coordinator-owned limits for exact off-screen hard-line layouts.
@@ -1563,177 +1603,8 @@ struct RegionalCacheIdentity {
     document_hard_line_count: usize,
 }
 
-/// One cached hard line. A rebase past an edit records the pending renumbering
-/// and offset shift instead of copying geometry that may never be requested;
-/// the shifted copy is produced only for an actual cache hit.
-#[derive(Clone, Debug, PartialEq)]
-struct CachedRegionalLine {
-    line: Arc<RegionalHardLineLayout>,
-    line_delta: i128,
-    byte_delta: i128,
-    document_revision: Option<Revision>,
-    /// The line's estimated retained bytes, measured once at installation so
-    /// rebasing and eviction account for it without walking its rows.
-    bytes: usize,
-}
-impl CachedRegionalLine {
-    fn unshifted(line: Arc<RegionalHardLineLayout>) -> Self {
-        let bytes = estimated_regional_line_bytes(&line);
-        Self {
-            line,
-            line_delta: 0,
-            byte_delta: 0,
-            document_revision: None,
-            bytes,
-        }
-    }
-
-    fn current_range(&self) -> (i128, i128) {
-        (
-            self.line.hard_line_range.start as i128 + self.byte_delta,
-            self.line.hard_line_range.end as i128 + self.byte_delta,
-        )
-    }
-
-    fn is_shifted(&self) -> bool {
-        self.line_delta != 0 || self.byte_delta != 0 || self.document_revision.is_some()
-    }
-
-    fn materialize(&self) -> Option<Arc<RegionalHardLineLayout>> {
-        if !self.is_shifted() {
-            return Some(Arc::clone(&self.line));
-        }
-        let revision = self.document_revision?;
-        self.line
-            .shifted(self.line_delta, self.byte_delta, revision)
-            .map(Arc::new)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-struct RegionalLayoutCache {
-    identity: Option<RegionalCacheIdentity>,
-    lines: BTreeMap<usize, CachedRegionalLine>,
-    /// Hard line nearest the most recently published viewport. Eviction
-    /// removes the cached line farthest from it, so a scroll position keeps
-    /// its neighborhood regardless of the order in which lines were laid out.
-    focus: Option<usize>,
-    visual_row_count: usize,
-    estimated_bytes: usize,
-    eviction_count: u64,
-}
-
-impl RegionalLayoutCache {
-    /// A replacement cache keeps the eviction focus of its predecessor.
-    fn replacement(&self, identity: Option<RegionalCacheIdentity>) -> Self {
-        Self {
-            identity,
-            focus: self.focus,
-            ..Self::default()
-        }
-    }
-
-    fn insert_arc(&mut self, line: Arc<RegionalHardLineLayout>) {
-        self.insert_cached(line.hard_line_index, CachedRegionalLine::unshifted(line));
-    }
-
-    fn insert_cached(&mut self, hard_line: usize, cached: CachedRegionalLine) {
-        if let Some(previous) = self.lines.remove(&hard_line) {
-            self.remove_accounting(&previous);
-        }
-        self.add_accounting(&cached);
-        self.lines.insert(hard_line, cached);
-    }
-
-    /// Remove the given lines, keeping accounting consistent.
-    fn remove_lines(&mut self, indices: &BTreeSet<usize>) {
-        for index in indices {
-            if let Some(removed) = self.lines.remove(index) {
-                self.remove_accounting(&removed);
-            }
-        }
-    }
-
-    fn remove_range(&mut self, range: Range<usize>) {
-        let removed: BTreeSet<usize> = self.lines.range(range).map(|(index, _)| *index).collect();
-        self.remove_lines(&removed);
-    }
-
-    /// Lines farthest from the focus go first; without a focus, the first.
-    fn enforce_limits(&mut self, limits: RegionalLayoutCacheLimits) {
-        while self.lines.len() > limits.max_hard_lines
-            || self.visual_row_count > limits.max_visual_rows
-            || self.estimated_bytes > limits.max_estimated_bytes
-        {
-            let (Some((&first, _)), Some((&last, _))) =
-                (self.lines.first_key_value(), self.lines.last_key_value())
-            else {
-                break;
-            };
-            let victim = match self.focus {
-                Some(focus) if focus.abs_diff(last) > focus.abs_diff(first) => last,
-                _ => first,
-            };
-            if let Some(evicted) = self.lines.remove(&victim) {
-                self.remove_accounting(&evicted);
-                self.eviction_count = self.eviction_count.saturating_add(1);
-            }
-        }
-    }
-
-    /// Evict lines outside `keep`, farthest from it first, until every
-    /// dimension is at most `fraction` of its limit.
-    fn evict_outside(
-        &mut self,
-        keep: &Range<usize>,
-        limits: RegionalLayoutCacheLimits,
-        fraction: f64,
-    ) {
-        let over = |cache: &Self| {
-            cache.lines.len() as f64 > limits.max_hard_lines as f64 * fraction
-                || cache.visual_row_count as f64 > limits.max_visual_rows as f64 * fraction
-                || cache.estimated_bytes as f64 > limits.max_estimated_bytes as f64 * fraction
-        };
-        while over(self) {
-            let first = self
-                .lines
-                .first_key_value()
-                .map(|(index, _)| *index)
-                .filter(|index| *index < keep.start);
-            let last = self
-                .lines
-                .last_key_value()
-                .map(|(index, _)| *index)
-                .filter(|index| *index >= keep.end);
-            let victim = match (first, last) {
-                (Some(first), Some(last)) => {
-                    if keep.start - first >= last + 1 - keep.end {
-                        first
-                    } else {
-                        last
-                    }
-                }
-                (Some(first), None) => first,
-                (None, Some(last)) => last,
-                (None, None) => break,
-            };
-            if let Some(evicted) = self.lines.remove(&victim) {
-                self.remove_accounting(&evicted);
-                self.eviction_count = self.eviction_count.saturating_add(1);
-            }
-        }
-    }
-
-    fn add_accounting(&mut self, cached: &CachedRegionalLine) {
-        self.visual_row_count = self.visual_row_count.saturating_add(cached.line.rows.len());
-        self.estimated_bytes = self.estimated_bytes.saturating_add(cached.bytes);
-    }
-
-    fn remove_accounting(&mut self, cached: &CachedRegionalLine) {
-        self.visual_row_count = self.visual_row_count.saturating_sub(cached.line.rows.len());
-        self.estimated_bytes = self.estimated_bytes.saturating_sub(cached.bytes);
-    }
-}
+mod regional_cache;
+use regional_cache::RegionalLayoutCache;
 
 fn estimated_regional_line_bytes(line: &RegionalHardLineLayout) -> usize {
     let mut bytes = std::mem::size_of::<RegionalHardLineLayout>()
@@ -2496,6 +2367,7 @@ fn layout_epsilon(value: f32) -> f32 {
 /// Only validated immutable cache hits within the requested region are retained.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LayoutJobViewConfiguration {
+    pub(super) wrap_checkpoints: Vec<LongLineLayoutCheckpoint>,
     pub(super) cached_lines: BTreeMap<usize, Arc<RegionalHardLineLayout>>,
     /// One intrinsic font measurement, without glyph or render resources.
     /// Its complete dependency key is rechecked by the worker engine.
@@ -2751,52 +2623,7 @@ impl ViewLayout {
             let identity = cache.identity.as_mut().expect("checked above");
             identity.document_revision = *new_revision;
             identity.document_hard_line_count = *new_line_count;
-            // Drop the invalidated lines and any cached line whose bytes
-            // cross the hull. Lines before it are untouched; lines after it
-            // record the pending shift in place rather than being re-inserted.
-            let mut removed: BTreeSet<usize> = cache
-                .lines
-                .range(old_invalidated.clone())
-                .map(|(index, _)| *index)
-                .collect();
-            for (index, cached) in cache.lines.range(..old_invalidated.start).rev() {
-                if cached.current_range().1 < old_hull.start as i128 {
-                    break;
-                }
-                removed.insert(*index);
-            }
-            for (index, cached) in cache.lines.range(old_invalidated.end..) {
-                if cached.current_range().0 <= old_hull.end as i128 {
-                    removed.insert(*index);
-                }
-            }
-            cache.remove_lines(&removed);
-            if line_delta == 0 {
-                for (_, cached) in cache.lines.range_mut(old_invalidated.end..) {
-                    cached.byte_delta += byte_delta;
-                    cached.document_revision = Some(*new_revision);
-                }
-            } else {
-                let tail = cache.lines.split_off(&old_invalidated.end);
-                for (index, mut cached) in tail {
-                    let Some(new_index) = usize::try_from(index as i128 + line_delta).ok() else {
-                        cache.remove_accounting(&cached);
-                        removed.insert(index);
-                        continue;
-                    };
-                    cached.line_delta += line_delta;
-                    cached.byte_delta += byte_delta;
-                    cached.document_revision = Some(*new_revision);
-                    cache.lines.insert(new_index, cached);
-                }
-                if let Some(focus) = cache
-                    .focus
-                    .as_mut()
-                    .filter(|focus| **focus >= old_invalidated.end)
-                {
-                    *focus = usize::try_from(*focus as i128 + line_delta).unwrap_or(0);
-                }
-            }
+            cache.rebase(old_invalidated, old_hull, line_delta, byte_delta, *new_revision);
         } else {
             self.regional_cache = self.regional_cache.replacement(None);
         }
@@ -3534,45 +3361,22 @@ impl ViewLayout {
     /// Compact summary of bounded hard-line results installed independently
     /// from the current full or partial visible snapshot.
     pub fn regional_cache_statistics(&self) -> RegionalLayoutCacheStatistics {
-        let mut contiguous_region_count = 0usize;
-        let mut previous = None;
-        let mut visual_row_count = 0usize;
-        for (hard_line, cached) in &self.regional_cache.lines {
-            if previous.is_none_or(|value| *hard_line != value + 1) {
-                contiguous_region_count += 1;
-            }
-            previous = Some(*hard_line);
-            visual_row_count += cached.line.rows.len();
-        }
-        RegionalLayoutCacheStatistics {
-            hard_line_count: self.regional_cache.lines.len(),
-            contiguous_region_count,
-            visual_row_count,
-            estimated_bytes: self.regional_cache.estimated_bytes,
-            eviction_count: self.regional_cache.eviction_count,
-        }
+        self.regional_cache.statistics()
     }
 
-    /// Whether the cache's running accounting agrees with its entries, and
-    /// every entry's pending shift is well formed.
     #[cfg(test)]
     pub(crate) fn regional_cache_is_consistent(&self) -> bool {
-        let cache = &self.regional_cache;
-        let bytes = cache
-            .lines
-            .values()
-            .map(|cached| estimated_regional_line_bytes(&cached.line))
-            .sum::<usize>();
-        let rows = cache
-            .lines
-            .values()
-            .map(|cached| cached.line.rows.len())
-            .sum::<usize>();
-        bytes == cache.estimated_bytes
-            && rows == cache.visual_row_count
-            && cache.lines.iter().all(|(index, cached)| {
-                cached.line.hard_line_index as i128 + cached.line_delta == *index as i128
-            })
+        self.regional_cache.consistent()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared_cache_entries(&self, other: &Self) -> usize {
+        self.regional_cache.shared_entries(&other.regional_cache)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_cache_rebase_work(&self) -> (usize, usize) {
+        regional_cache::REBASE_WORK.get()
     }
 
     pub fn regional_cache_limits(&self) -> RegionalLayoutCacheLimits {
@@ -3625,20 +3429,18 @@ impl ViewLayout {
     /// Lines with cached geometry, counting hidden lines as cached.
     pub(crate) fn regional_cached_line_count(&self) -> usize {
         let hidden: usize = self.elided.runs().iter().map(Range::len).sum();
-        let cached_hidden: usize = self
-            .elided
-            .runs()
-            .iter()
-            .map(|run| self.regional_cache.lines.range(run.clone()).count())
-            .sum();
-        self.regional_cache.lines.len() - cached_hidden + hidden
+        let mut cached_hidden = 0;
+        for run in self.elided.runs() {
+            self.regional_cache.spans(run.clone(), |span| cached_hidden += span.len());
+        }
+        self.regional_cache.statistics().hard_line_count - cached_hidden + hidden
     }
 
     /// Whether `hard_line` has complete cached geometry. A pending rebase
     /// shift still counts: it is applied on the next hit. A hidden line needs
     /// no geometry.
     pub(crate) fn regional_line_is_cached(&self, hard_line: usize) -> bool {
-        self.regional_cache.lines.contains_key(&hard_line)
+        self.regional_cache.get(hard_line).is_some()
             || self.elided.run_at(hard_line).is_some()
     }
 
@@ -3664,15 +3466,9 @@ impl ViewLayout {
         };
         self.regional_cache_retains_document
             && self.regional_cache.identity == Some(identity)
-            && self
-                .regional_cache
-                .lines
-                .get(&hard_line)
-                .is_some_and(|cached| {
-                    cached.line.height_is_exact
-                        && cached.line.text_coverage == cached.line.hard_line_range
-                        && (!cached.is_shifted() || cached.document_revision.is_some())
-                })
+            && self.regional_cache.get(hard_line).is_some_and(|cached| {
+                cached.line.height_is_exact && cached.line.text_coverage == cached.line.hard_line_range
+            })
     }
 
     pub(crate) fn regional_cache_identity_matches(
@@ -3718,41 +3514,14 @@ impl ViewLayout {
         if range.is_empty() {
             return None;
         }
-        let cache = &self.regional_cache;
-        if forward {
-            let mut expected = range.start;
-            for index in cache.lines.range(range.clone()).map(|(index, _)| *index) {
-                if index != expected {
-                    return Some(expected);
-                }
-                expected += 1;
-            }
-            (expected < range.end).then_some(expected)
-        } else {
-            let mut expected = range.end - 1;
-            for index in cache
-                .lines
-                .range(range.clone())
-                .rev()
-                .map(|(index, _)| *index)
-            {
-                if index != expected {
-                    return Some(expected);
-                }
-                if expected == range.start {
-                    return None;
-                }
-                expected -= 1;
-            }
-            Some(expected)
-        }
+        self.regional_cache.first_gap(range, forward)
     }
 
     /// Usage relative to the effective budget, as the largest fraction of
     /// any dimension.
     pub(crate) fn regional_cache_usage(&self) -> f64 {
         let limits = self.effective_regional_cache_limits();
-        let cache = &self.regional_cache;
+        let cache = self.regional_cache.statistics();
         let ratio = |used: usize, limit: usize| {
             if limit == 0 {
                 f64::INFINITY
@@ -3760,7 +3529,7 @@ impl ViewLayout {
                 used as f64 / limit as f64
             }
         };
-        ratio(cache.lines.len(), limits.max_hard_lines)
+        ratio(cache.hard_line_count, limits.max_hard_lines)
             .max(ratio(cache.visual_row_count, limits.max_visual_rows))
             .max(ratio(cache.estimated_bytes, limits.max_estimated_bytes))
     }
@@ -3778,10 +3547,9 @@ impl ViewLayout {
         // A pending shift is resolved only by a layout hit; an inspection
         // must not return geometry in stale coordinates.
         self.regional_cache
-            .lines
-            .get(&hard_line)
-            .filter(|cached| !cached.is_shifted())
-            .map(|cached| cached.line.as_ref())
+            .get(hard_line)
+            .filter(|hit| hit.unshifted())
+            .map(|hit| hit.line.as_ref())
     }
 
     pub(super) fn capture_regional_cache_hits(
@@ -3804,29 +3572,27 @@ impl ViewLayout {
         if self.regional_cache.identity != Some(identity) {
             return BTreeMap::new();
         }
-        self.regional_cache
-            .lines
-            .range(range)
-            .filter(|(_, cached)| {
-                cached.line.height_is_exact
-                    && cached.line.text_coverage == cached.line.hard_line_range
-            })
-            .filter_map(|(index, cached)| Some((*index, cached.materialize()?)))
-            .collect()
+        let mut hits = BTreeMap::new();
+        self.regional_cache.visit(range, |index, hit| {
+            if hit.line.height_is_exact && hit.line.text_coverage == hit.line.hard_line_range {
+                if let Some(line) = hit.materialize() {
+                    hits.insert(index, line);
+                }
+            }
+        });
+        hits
     }
 
     /// Ordered compact ranges currently represented by regional cache entries.
     pub fn regional_cached_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = Vec::new();
-        for hard_line in self.regional_cache.lines.keys().copied() {
-            if let Some(last) = ranges.last_mut() {
-                if last.end == hard_line {
-                    last.end += 1;
-                    continue;
-                }
+        self.regional_cache.spans(0..usize::MAX, |span| {
+            if let Some(last) = ranges.last_mut().filter(|last| last.end == span.start) {
+                last.end = span.end;
+            } else {
+                ranges.push(span);
             }
-            ranges.push(hard_line..hard_line + 1);
-        }
+        });
         ranges
     }
 
@@ -4099,6 +3865,7 @@ impl ViewLayout {
         style_runs: Vec<ShapeStyleRun>,
     ) -> LayoutJobViewConfiguration {
         LayoutJobViewConfiguration {
+            wrap_checkpoints: Vec::new(),
             cached_lines: BTreeMap::new(),
             default_font_metrics: None,
             whitespace: self.whitespace.clone(),
@@ -4451,11 +4218,7 @@ impl ViewLayout {
         }
         let region = &prepared.region;
         if region.horizontal_materialization.is_none() {
-            for line in region.lines.iter().filter(|line| !line.is_elided()) {
-                if line.text_coverage == line.hard_line_range {
-                    self.regional_cache.insert_arc(Arc::clone(line));
-                }
-            }
+            self.regional_cache.insert(&region.lines);
         }
         if visible && !region.hard_lines.is_empty() {
             self.regional_cache.focus = Some(region.hard_lines.start + region.hard_lines.len() / 2);
@@ -6859,6 +6622,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 hard_line_index,
                 hard_line_range: line_slice.full_range.clone(),
                 next_text_offset: text_coverage_end,
+                lookahead_bytes: line_slice.shaping_context_range.end - text_coverage_end,
                 completed_visual_rows: starting_row + rows.len(),
                 completed_height: y,
                 cumulative_advance: line_slice
@@ -6991,6 +6755,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             lines,
             diagnostics,
             grapheme_boundaries,
+            streamed: VecDeque::new(),
             work_statistics,
             horizontal_materialization: None,
         };

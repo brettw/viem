@@ -358,23 +358,6 @@ fn next_break(
     })
 }
 
-fn add_statistics(total: &mut LayoutWorkStatistics, work: LayoutWorkStatistics) {
-    total.segmented_text_bytes += work.segmented_text_bytes;
-    total.reused_shaping_fragment_count += work.reused_shaping_fragment_count;
-    total.shaping_fragment_count += work.shaping_fragment_count;
-    total.maximum_shaping_fragment_bytes = total
-        .maximum_shaping_fragment_bytes
-        .max(work.maximum_shaping_fragment_bytes);
-    total.wrapped_cluster_count += work.wrapped_cluster_count;
-    total.maximum_wrap_checkpoint_clusters = total
-        .maximum_wrap_checkpoint_clusters
-        .max(work.maximum_wrap_checkpoint_clusters);
-    total.positioned_cluster_count += work.positioned_cluster_count;
-    total.maximum_position_checkpoint_clusters = total
-        .maximum_position_checkpoint_clusters
-        .max(work.maximum_position_checkpoint_clusters);
-}
-
 fn chunk_end(
     tree: &FormattedTextTree,
     start: usize,
@@ -519,6 +502,23 @@ fn merge_bands(mut bands: Vec<Range<f32>>) -> Vec<Range<f32>> {
     result
 }
 
+/// Retain the bounded shaping input until whitespace and indentation
+/// measurements finish. A ligature can extend into the following context.
+pub(super) struct FragmentText {
+    text: String,
+    context: Range<usize>,
+}
+
+impl FragmentText {
+    pub(super) fn slice(&self, range: Range<usize>) -> Result<&str, LayoutError> {
+        self.text
+            .get(range.start - self.context.start..range.end - self.context.start)
+            .ok_or(LayoutError::MalformedMeasurement(
+                "cluster exceeds its shaping context",
+            ))
+    }
+}
+
 impl<P: TextMeasurementProvider> LayoutEngine<P> {
     #[allow(clippy::too_many_arguments)]
     fn layout_wrapped_tree_line(
@@ -535,7 +535,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         desired_top: f32,
         cancellation: &dyn LayoutCancellationProbe,
     ) -> Result<RegionalLayoutSnapshot, LayoutComputationError> {
-        let mut checkpoint: Option<LongLineLayoutCheckpoint> = None;
+        let mut streamed = VecDeque::new();
         let mut retained_rows = Vec::new();
         let mut horizontal_rows = Vec::new();
         let mut statistics = LayoutWorkStatistics::default();
@@ -545,6 +545,19 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let focus = view
             .horizontal_focus_offset
             .filter(|offset| full_range.start <= *offset && *offset <= full_range.end);
+        // The viewport needs an extra screen above it. A focus at the
+        // seam may need its upstream row as well. Never skip either band.
+        let mut checkpoint = view
+            .wrap_checkpoints
+            .iter()
+            .rev()
+            .find(|checkpoint| {
+                checkpoint.hard_line_index == hard_line_index
+                    && checkpoint.hard_line_range == *full_range
+                    && checkpoint.completed_height <= wanted_top
+                    && focus.is_none_or(|at| checkpoint.next_text_offset < at)
+            })
+            .cloned();
         loop {
             if cancellation.is_cancelled() {
                 return Err(LayoutComputationError::Cancelled);
@@ -608,7 +621,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     cancellation,
                 )?
             };
-            add_statistics(&mut statistics, part.work_statistics);
+            statistics = statistics.merged(part.work_statistics);
             diagnostics.extend(part.diagnostics.iter().cloned());
             let line = Arc::make_mut(&mut part.lines[0]);
             if let Some(focus_row) = focus.and_then(|focus| {
@@ -652,10 +665,15 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     rows: horizontal_rows,
                 });
                 part.grapheme_boundaries.clear();
+                part.streamed = streamed;
                 part.work_statistics = statistics;
                 part.diagnostics = diagnostics;
                 return Ok(part);
             }
+            if streamed.len() == super::super::long_line_cache::MAX_CHECKPOINTS {
+                streamed.pop_front();
+            }
+            streamed.push_back(checkpoint.as_ref().expect("continuing the line").clone());
         }
     }
 
@@ -673,7 +691,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         direction: TextDirection,
         view: &LayoutJobViewConfiguration,
         control: &LayoutRunControl<'_>,
-    ) -> Result<ShapedFragment, LayoutComputationError> {
+    ) -> Result<(ShapedFragment, FragmentText), LayoutComputationError> {
         let context = context(tree, &fragment, line)?;
         let text = tree.slice(context.clone()).map_err(text_error)?;
         let mut result = self.shape_ranges_with_origin(
@@ -699,7 +717,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             image_max_width,
             view.scale,
         );
-        Ok(fragment)
+        Ok((fragment, FragmentText { text, context }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -883,6 +901,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             hard_line_index: slice.hard_line_index,
             hard_line_range: slice.full_range.clone(),
             next_text_offset: slice.work_range.end,
+            lookahead_bytes: slice.shaping_context_range.end - slice.work_range.end,
             completed_visual_rows: starting_row + 1,
             completed_height: row.y + row.height(),
             cumulative_advance: slice
@@ -940,6 +959,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let mut diagnostics = Vec::new();
         let mut statistics = LayoutWorkStatistics::default();
         let mut overflow_code_wrap_indent = None;
+        let mut streamed = VecDeque::new();
         for (line_offset, line_range) in line_ranges.iter().enumerate() {
             control.checkpoint()?;
             let hard_line_index = first_hard_line + line_offset;
@@ -963,23 +983,29 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     view,
                     cancellation,
                 )?;
-                add_statistics(&mut statistics, region.work_statistics);
+                statistics = statistics.merged(region.work_statistics);
                 lines.extend(region.lines.into_iter().map(Arc::unwrap_or_clone));
                 diagnostics.extend(region.diagnostics);
                 continue;
             }
+            // A validated continuation proves there is a wrap opportunity.
+            // Avoid scanning a potentially enormous first word again.
             if view.wrap
                 && overflow_slice.is_none()
-                && next_break(
-                    tree,
-                    line_range.clone(),
-                    &mut WrapBreakState::new(view.whitespace.format.is_code()),
-                    cancellation,
-                )? < line_range.end
+                && (view
+                    .wrap_checkpoints
+                    .iter()
+                    .any(|c| c.hard_line_index == hard_line_index)
+                    || next_break(
+                        tree,
+                        line_range.clone(),
+                        &mut WrapBreakState::new(view.whitespace.format.is_code()),
+                        cancellation,
+                    )? < line_range.end)
             {
                 let preceding_height: f64 = lines.iter().map(|line| line.height).sum();
                 let desired_top = (view.regional_viewport_top - preceding_height as f32).max(0.0);
-                let region = self.layout_wrapped_tree_line(
+                let mut region = self.layout_wrapped_tree_line(
                     document_id,
                     document_revision,
                     tree,
@@ -992,10 +1018,15 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     desired_top,
                     cancellation,
                 )?;
-                add_statistics(&mut statistics, region.work_statistics);
+                statistics = statistics.merged(region.work_statistics);
                 if let Some(sparse) = &region.horizontal_materialization {
                     horizontal_rows.extend(sparse.rows.iter().cloned());
                 }
+                streamed.append(&mut region.streamed);
+                let excess = streamed
+                    .len()
+                    .saturating_sub(super::super::long_line_cache::MAX_CHECKPOINTS);
+                streamed.drain(..excess);
                 let partial = region
                     .lines
                     .last()
@@ -1172,7 +1203,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             }
                         }
                     }
-                    let mut fragment = self.shape_unwrapped_fragment(
+                    let (mut fragment, input) = self.shape_unwrapped_fragment(
                         document_id,
                         document_revision,
                         tree,
@@ -1188,10 +1219,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     )?;
                     let initial_whitespace = (whitespace_leading, whitespace_advance);
                     let actual_end = fragment.clusters.last().map_or(end, |c| c.text_range.end);
-                    let whitespace_text = tree.slice(at..actual_end).map_err(text_error)?;
+                    let whitespace_text = input.slice(at..actual_end)?;
                     (whitespace_leading, whitespace_advance, _) = self.layout_whitespace_clusters(
                         &mut fragment.clusters,
-                        &whitespace_text,
+                        whitespace_text,
                         at,
                         &view.whitespace,
                         whitespace_unit,
@@ -1223,7 +1254,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         - original_advance;
                     let mut summary = FragmentSummary {
                         text: at..end,
-                        context: context(tree, &(at..end), full_range)?,
+                        context: input.context.clone(),
                         runs: runs.len()..runs.len(),
                         whitespace_leading: initial_whitespace.0,
                         whitespace_advance: initial_whitespace.1,
@@ -1359,7 +1390,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             &control,
                         )?;
                     leading_indent_width = complete_indent_width;
-                    add_statistics(&mut statistics, prefix_statistics);
+                    statistics = statistics.merged(prefix_statistics);
                 }
                 let summary = Arc::new(LineSummary {
                     whitespace_unit,
@@ -1533,7 +1564,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 {
                     continue;
                 }
-                let mut fragment = self.shape_unwrapped_fragment(
+                let (mut fragment, input) = self.shape_unwrapped_fragment(
                     document_id,
                     document_revision,
                     tree,
@@ -1551,12 +1582,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     .clusters
                     .last()
                     .map_or(summary.text.end, |c| c.text_range.end);
-                let whitespace_text = tree
-                    .slice(summary.text.start..actual_end)
-                    .map_err(text_error)?;
+                let whitespace_text = input.slice(summary.text.start..actual_end)?;
                 let (_, _, tab_units) = self.layout_whitespace_clusters(
                     &mut fragment.clusters,
-                    &whitespace_text,
+                    whitespace_text,
                     summary.text.start,
                     &view.whitespace,
                     whitespace_unit,
@@ -1810,6 +1839,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     .collect(),
                 diagnostics,
                 grapheme_boundaries: Vec::new(),
+                streamed,
                 work_statistics: statistics,
                 horizontal_materialization: Some(HorizontalMaterialization {
                     text: tree.clone(),
@@ -1867,6 +1897,84 @@ mod tests {
         )
         .unwrap();
         work
+    }
+
+    #[test]
+    fn streamed_viewport_resumes_before_the_visible_band_and_matches_full_layout() {
+        use crate::layout::{LongLineCheckpointCache, MAX_LONG_LINE_LAYOUT_SLICE_BYTES as SLICE};
+        // Include a prefix that must stream as a single overflowing row and
+        // another whose wraps depend on bidi, tabs and ligatures throughout.
+        let phrase = "office\tשלום fi AV ";
+        let prose = phrase.repeat(SLICE / phrase.len() + 256);
+        for prefix in [prose.clone(), "x".repeat(SLICE + 1) + " "] {
+            let document = Document::new(format!("{prefix}{prose}\ntail"));
+            let mut reference = ViewLayout::new(360., 80.);
+            LayoutEngine::new(MockTextMeasurementProvider::new())
+                .relayout(&document, &mut reference)
+                .unwrap();
+            let reference = reference.snapshot().unwrap();
+            let top = reference.rows.last().unwrap().y - 160.;
+            let mut view = ViewLayout::new(360., 80.);
+            let mut cache = LongLineCheckpointCache::default();
+            let run = |id,
+                       view: &mut ViewLayout,
+                       cache: &LongLineCheckpointCache,
+                       focus: Option<usize>| {
+                // Each worker starts cold. Only captured checkpoints can
+                // account for any reduction in work.
+                let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+                let mut region = ViewportLayoutRegion::new(0..2, top, 80.).unwrap();
+                if let Some(offset) = focus {
+                    region = region.with_horizontal_focus(offset, None);
+                }
+                let mut request = prepare_layout_job(
+                    &document,
+                    view,
+                    inspect_layout_provider(&engine),
+                    LayoutJobId(id),
+                    LayoutJobPriority::NewlyExposedRows,
+                    LayoutJobRegion::Viewport(region),
+                    LayoutCancellationToken::new(),
+                )
+                .unwrap();
+                request.capture_wrap_checkpoints(&document, view, cache);
+                let result =
+                    compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool)
+                        .unwrap();
+                result.regional_snapshot().clone()
+            };
+            let cold = run(1, &mut view, &cache, None);
+            assert!(!cold.streamed.is_empty());
+            for checkpoint in cold.streamed.iter().cloned() {
+                cache.insert(&document, &view, checkpoint);
+            }
+            let warm = run(2, &mut view, &cache, None);
+            assert!(
+                warm.work_statistics.segmented_text_bytes
+                    < cold.work_statistics.segmented_text_bytes
+            );
+            assert_eq!(warm.lines[0].rows, cold.lines[0].rows);
+            assert!(warm.lines[0].rows.len() > 1);
+            for row in &warm.lines[0].rows {
+                let expected = &reference.rows[row.fragment_index];
+                assert_eq!(row.text_range, expected.text_range);
+                assert_eq!(row.y, expected.y);
+                // Installation assigns indices within each snapshot.
+                let stop = |caret: &PositionedCaret| (caret.point, caret.x);
+                assert!(row
+                    .carets
+                    .iter()
+                    .map(stop)
+                    .eq(expected.carets.iter().map(stop)));
+                assert_eq!(row.width, expected.width);
+            }
+            // A demand for an earlier caret cannot skip its containing slice.
+            let focused = run(3, &mut view, &cache, Some(0));
+            assert_eq!(focused.streamed, cold.streamed);
+            view.resize(361., 80.);
+            let resized = run(4, &mut view, &cache, None);
+            assert!(!resized.streamed.is_empty());
+        }
     }
 
     #[test]

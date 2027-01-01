@@ -515,6 +515,43 @@ impl LayoutJobCaptureStatistics {
 }
 
 impl LayoutJobRequest {
+    /// Multi-line requests cannot pick a continuation until the worker
+    /// knows the actual height of the preceding lines. Capture candidates
+    /// with the same validation as an explicit single-line continuation.
+    pub(crate) fn capture_wrap_checkpoints(
+        &mut self,
+        document: &Document,
+        view: &ViewLayout,
+        cache: &super::LongLineCheckpointCache,
+    ) {
+        if !view.wrap() {
+            return;
+        }
+        let CapturedLayoutInput::UnwrappedViewport { line_ranges, .. } = &self.input else {
+            return;
+        };
+        let first = self.region.hard_lines().start;
+        for (i, line) in line_ranges.iter().enumerate() {
+            if line.len() <= MAX_LONG_LINE_LAYOUT_SLICE_BYTES {
+                continue;
+            }
+            for mut checkpoint in cache.within(line.clone()).cloned() {
+                if checkpoint.hard_line_index == first + i
+                    && validate_long_line_checkpoint(
+                        document,
+                        view,
+                        self.provider_requirements,
+                        line,
+                        &mut checkpoint,
+                    )
+                    .is_ok()
+                {
+                    self.captured_view.wrap_checkpoints.push(checkpoint);
+                }
+            }
+        }
+    }
+
     pub(crate) fn capture_table_measurements<P: TextMeasurementProvider>(
         &mut self,
         engine: &LayoutEngine<P>,
@@ -1074,6 +1111,9 @@ fn capture_layout_input_segments(
     let mut parts = Vec::with_capacity(segments.len());
     let mut first_view = None;
     for (lines, hidden) in segments {
+        if cancellation.is_cancelled() {
+            return Err(LayoutJobError::Cancelled);
+        }
         if hidden {
             let first = document_line_range(document, lines.start)?;
             let last = document_line_range(document, lines.end - 1)?;
@@ -1537,6 +1577,13 @@ impl LayoutJobCandidate {
         self.regional_snapshot().next_long_line_checkpoint()
     }
 
+    pub(crate) fn take_streamed_checkpoints(&mut self) -> Vec<LongLineLayoutCheckpoint> {
+        match &mut self.product {
+            LayoutJobProduct::RegionalHardLines(region)
+            | LayoutJobProduct::PartialViewport(region) => region.take_streamed_checkpoints(),
+        }
+    }
+
     pub(crate) fn retain_viewport_tail(&mut self, previous: Option<&RegionalLayoutSnapshot>) {
         match &mut self.product {
             LayoutJobProduct::RegionalHardLines(region)
@@ -1709,56 +1756,43 @@ fn compute_input<P: TextMeasurementProvider>(
     captured_view: &LayoutJobViewConfiguration,
 ) -> Result<super::engine::RegionalLayoutSnapshot, LayoutJobError> {
     if let CapturedLayoutInput::Segmented { parts } = input {
-        let mut visible = Vec::with_capacity(parts.len());
+        let mut joined: Option<RegionalLayoutSnapshot> = None;
+        let mut leading: Option<(Range<usize>, Range<usize>)> = None;
         for part in parts {
-            if let CapturedSegment::Visible {
-                region,
-                input,
-                captured_view,
-            } = part
-            {
-                visible.push(compute_input(
-                    engine,
-                    request,
-                    input,
-                    region,
-                    captured_view,
-                )?);
+            if request.cancellation.is_cancelled() {
+                return Err(LayoutJobError::Cancelled);
             }
-        }
-        let template = visible
-            .first()
-            .cloned()
-            .ok_or(LayoutJobError::InvalidRegion(
-                "every requested hard line is hidden",
-            ))?;
-        let statistics = visible.iter().fold(
-            Default::default(),
-            |total: super::engine::LayoutWorkStatistics, part| total.merged(part.work_statistics()),
-        );
-        let mut visible = visible.into_iter();
-        let mut joined: Option<super::engine::RegionalLayoutSnapshot> = None;
-        for part in parts {
             let next = match part {
-                CapturedSegment::Visible { .. } => {
-                    visible.next().expect("one result per visible part")
-                }
+                CapturedSegment::Visible {
+                    region,
+                    input,
+                    captured_view,
+                } => compute_input(engine, request, input, region, captured_view)?,
                 CapturedSegment::Hidden { lines, text } => {
-                    super::engine::RegionalLayoutSnapshot::elided_run(
-                        &template,
-                        lines.clone(),
-                        text.clone(),
-                    )
+                    // The first visible segment supplies the layout identities
+                    // for a leading fold. Captured runs alternate thereafter.
+                    let Some(template) = &joined else {
+                        leading = Some(match leading {
+                            Some((prior, bytes)) => (prior.start..lines.end, bytes.start..text.end),
+                            None => (lines.clone(), text.clone()),
+                        });
+                        continue;
+                    };
+                    RegionalLayoutSnapshot::elided_run(template, lines.clone(), text.clone())
                 }
             };
-            match &mut joined {
-                Some(joined) => joined.append_adjacent_region(&next),
-                None => joined = Some(next),
+            if let Some((lines, text)) = leading.take() {
+                joined = Some(RegionalLayoutSnapshot::elided_run(&next, lines, text));
+            }
+            if let Some(result) = &mut joined {
+                result.append_segment(next);
+            } else {
+                joined = Some(next);
             }
         }
-        let mut joined = joined.expect("a segmented capture has parts");
-        joined.set_work_statistics(statistics);
-        return Ok(joined);
+        return joined.ok_or(LayoutJobError::InvalidRegion(
+            "every requested hard line is hidden",
+        ));
     }
     Ok(match input {
         CapturedLayoutInput::Segmented { .. } => unreachable!("handled above"),

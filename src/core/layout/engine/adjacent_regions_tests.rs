@@ -179,3 +179,110 @@ fn adjacent_sparse_regions_keep_scroll_resize_and_edit_invalidation() {
     assert!(snapshot.hit_test(LayoutPoint { x: 639.0, y: 1.0 }).is_ok());
     assert!(view.regional_cached_ranges().is_empty());
 }
+
+#[test]
+fn alternating_folds_move_only_the_new_segments_entries() {
+    fn moves(pairs: usize) -> usize {
+        let document = Document::new("a\nb\n".repeat(pairs) + "c");
+        let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+        let mut view = ViewLayout::new(320., 100.);
+        let count = document.line_count();
+        view.synchronize_document_hard_line_count(count, false)
+            .unwrap();
+        // Include both an initial and a terminal fold.
+        view.set_elided_lines((0..count).step_by(2).map(|i| i..i + 1).collect());
+        let request = prepare_layout_job(
+            &document,
+            &mut view,
+            inspect_layout_provider(&engine),
+            LayoutJobId(1),
+            LayoutJobPriority::ChangedVisibleRows,
+            LayoutJobRegion::Viewport(ViewportLayoutRegion::new(0..count, 0., 100.).unwrap()),
+            LayoutCancellationToken::new(),
+        )
+        .unwrap();
+        JOIN_MOVES.set(0);
+        let candidate =
+            compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+        let region = candidate.regional_snapshot();
+        assert_eq!(region.lines.len(), count);
+        for (index, line) in region.lines.iter().enumerate() {
+            assert_eq!(line.hard_line_index, index);
+            assert_eq!(line.is_elided(), index % 2 == 0);
+        }
+        assert!(region
+            .grapheme_boundaries
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]));
+        assert_eq!(region.grapheme_boundaries.len(), pairs * 2);
+        assert_eq!(region.work_statistics.segmented_text_bytes(), pairs);
+        JOIN_MOVES.get()
+    }
+    let small = moves(32);
+    assert!(small > 0);
+    assert!(moves(64) <= 2 * small + 1);
+}
+
+#[test]
+fn ordered_join_keeps_paint_diagnostics_sparse_bands_and_one_shared_boundary() {
+    let document = Document::new("ab\ncd");
+    let tree = document.projection().text_tree();
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    let mut view = ViewLayout::new(100., 20.);
+    let mut parts = (0..2).map(|i| {
+        let request = prepare_layout_job(
+            &document,
+            &mut view,
+            inspect_layout_provider(&engine),
+            LayoutJobId(i as u64 + 1),
+            LayoutJobPriority::ChangedVisibleRows,
+            LayoutJobRegion::Viewport(ViewportLayoutRegion::new(i..i + 1, 0., 20.).unwrap()),
+            LayoutCancellationToken::new(),
+        )
+        .unwrap();
+        let mut part =
+            compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool)
+                .unwrap()
+                .regional_snapshot()
+                .clone();
+        let range = i * 3..i * 3 + 2;
+        part.paint_runs = vec![PaintStyleRun {
+            text_range: range.clone(),
+            paint: part.default_paint.clone(),
+        }];
+        part.diagnostics = vec![ShapingDiagnostic {
+            text_range: range,
+            message: i.to_string(),
+        }];
+        part.horizontal_materialization = Some(HorizontalMaterialization {
+            text: tree.clone(),
+            rows: vec![(i, 0, vec![0.0..5.0, 9.0..12.0])],
+        });
+        part.work_statistics.table_measured_cells = i + 1;
+        part.work_statistics.maximum_shaping_fragment_bytes = 10 - i;
+        part
+    });
+    let mut first = parts.next().unwrap();
+    first.grapheme_boundaries.push(3);
+    first.append_segment(parts.next().unwrap());
+    assert_eq!(first.grapheme_boundaries, vec![0, 1, 2, 3, 4, 5]);
+    assert!(first
+        .paint_runs
+        .iter()
+        .map(|r| r.text_range.clone())
+        .eq([0..2, 3..5]));
+    assert!(first
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .eq(["0", "1"]));
+    assert_eq!(first.work_statistics.table_measured_cells, 3);
+    assert_eq!(first.work_statistics.maximum_shaping_fragment_bytes, 10);
+    assert_eq!(
+        first.horizontal_materialization.unwrap().rows,
+        vec![
+            (0, 0, vec![0.0..5.0, 9.0..12.0]),
+            (1, 0, vec![0.0..5.0, 9.0..12.0])
+        ]
+    );
+}

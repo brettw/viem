@@ -1008,6 +1008,80 @@ mod tests {
     }
 
     #[test]
+    fn rebase_visits_only_search_paths_at_either_end_of_a_retained_document() {
+        for count in [128, DEFAULT_CACHE_LINES + 1] {
+            for last in [false, true] {
+                let mut core = Core::new(Document::new("abc\n".repeat(count - 1) + "abc"));
+                let view = core.add_view(MockTextMeasurementProvider::new(), 300., 80.);
+                fill(&mut core, view, true);
+                assert!(verified_everywhere(&core, view));
+                let original = core.layout(view).unwrap().clone();
+                if last {
+                    core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('G')))
+                        .unwrap();
+                }
+                // Exercise both a line shift and a byte-only shift before
+                // reading the same distant line through the staged cache.
+                for key in ['o', 'x'] {
+                    core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key)))
+                        .unwrap();
+                    let layout = core.layout(view).unwrap();
+                    let (visited, rekeyed) = layout.last_cache_rebase_work();
+                    let depth = count.ilog2() as usize + 1;
+                    assert!(
+                        (1..=8 * depth).contains(&visited),
+                        "{count} last={last} visited={visited}"
+                    );
+                    assert!(
+                        rekeyed <= 4 * depth,
+                        "{count} last={last} rekeyed={rekeyed}"
+                    );
+                    assert!(layout.regional_cache_is_consistent());
+                    assert!(layout.shared_cache_entries(&original) >= count / 2);
+                }
+                fill(&mut core, view, true);
+                assert!(verified_everywhere(&core, view));
+                let mut fresh = Core::new(Document::new(core.document().owned_text()));
+                let other = fresh.add_view(MockTextMeasurementProvider::new(), 300., 80.);
+                fill(&mut fresh, other, true);
+                let top = if last { 0. } else { f32::MAX };
+                for (editor, id) in [(&mut core, view), (&mut fresh, other)] {
+                    editor
+                        .handle(
+                            id,
+                            CoreEvent::SetViewportOrigin {
+                                left: 0.,
+                                top: Some(top),
+                            },
+                        )
+                        .unwrap();
+                }
+                assert_eq!(screen(&core, view), screen(&fresh, other));
+                let layout = core.layout(view).unwrap();
+                assert_eq!(
+                    layout.content_height(),
+                    fresh.layout(other).unwrap().content_height()
+                );
+                let mut staged = layout.clone();
+                staged.set_regional_cache_retains_document(false);
+                staged.set_regional_cache_limits(RegionalLayoutCacheLimits {
+                    max_hard_lines: 8,
+                    ..Default::default()
+                });
+                assert_eq!(staged.regional_cached_line_count(), 8);
+                assert!(staged.regional_cache_is_consistent());
+                assert_eq!(
+                    staged.regional_cache_statistics().eviction_count() as usize,
+                    layout.regional_cached_line_count() - 8
+                );
+                assert!(verified_everywhere(&core, view));
+                assert_eq!(original.regional_cached_line_count(), count);
+                assert!(original.regional_cache_is_consistent());
+            }
+        }
+    }
+
+    #[test]
     fn edits_in_a_retained_document_relayout_only_nearby_lines() {
         let mut core = Core::new(small_markdown());
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 160.0);

@@ -2168,6 +2168,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .collect(),
             diagnostics: styles.recovery_diagnostic.iter().cloned().collect(),
             grapheme_boundaries: Vec::new(),
+            streamed: Default::default(),
             work_statistics: LayoutWorkStatistics {
                 table_measured_cells: self.table_cache.measured_cells.saturating_sub(before.0),
                 table_measured_text_bytes: self

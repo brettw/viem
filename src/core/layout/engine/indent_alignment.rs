@@ -1130,7 +1130,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             } else {
                 &styles.shaping_runs
             };
-            let mut fragment = self.shape_unwrapped_fragment(
+            let (mut fragment, input) = self.shape_unwrapped_fragment(
                 id,
                 revision,
                 projection.text_tree(),
@@ -1150,12 +1150,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .clusters
                 .last()
                 .map_or(end, |cluster| cluster.text_range.end);
-            let text = projection
-                .text_tree()
-                .slice(at..actual_end)
-                .map_err(|_| LayoutError::InvalidTextOffset(at))?;
+            let text = input.slice(at..actual_end)?;
             let (next_column, target_caret) =
-                anchor_caret(&text, at, column, target, view.whitespace.tabstop);
+                anchor_caret(text, at, column, target, view.whitespace.tabstop);
             if fragment
                 .clusters
                 .iter()
@@ -1174,7 +1171,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             }
             self.layout_whitespace_clusters(
                 &mut fragment.clusters,
-                &text,
+                text,
                 at,
                 &view.whitespace,
                 whitespace_style.size * view.scale * 0.5,

@@ -3042,7 +3042,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 cancellation,
             )?
         };
-        request.capture_table_measurements(&self.views[&view_id].engine);
+        let view = &self.views[&view_id];
+        request.capture_table_measurements(&view.engine);
+        request.capture_wrap_checkpoints(&self.document, &view.layout, &view.long_line_checkpoints);
         let next = ActiveLayoutWork {
             job_id: request.job_id(),
             cancellation: tracked_cancellation,
@@ -3132,7 +3134,7 @@ impl<P: TextMeasurementProvider> Core<P> {
     pub fn install_view_layout_job(
         &mut self,
         view_id: ViewId,
-        candidate: LayoutJobCandidate,
+        mut candidate: LayoutJobCandidate,
     ) -> Result<InstalledLayoutJob, CoreError> {
         self.focus_view(view_id);
         // Validate against already-published presentation state. Publishing a
@@ -3140,6 +3142,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         // during synchronous shaping. Syntax is published before preparation
         // or by an explicit host poll; either boundary still retires stale jobs.
         let job_id = candidate.job_id();
+        let streamed = candidate.take_streamed_checkpoints();
         let checkpoint = candidate.next_long_line_checkpoint().cloned();
         let view = self
             .views
@@ -3159,7 +3162,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             candidate,
         )?;
         view.engine.install_table_measurements(table_measurements);
-        if let Some(checkpoint) = checkpoint {
+        for checkpoint in streamed.into_iter().chain(checkpoint) {
             view.long_line_checkpoints
                 .insert(&self.document, &view.layout, checkpoint);
         }
@@ -4412,7 +4415,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         };
         let offset_from_target_line = (f64::from(requested_top) - target_line_top).max(0.0);
 
-        let mut new_checkpoints = Vec::new();
+        let mut new_checkpoints;
         // Past the estimated extent, a sliced final line resumes from its
         // nearest checkpoint instead of wrapping everything to the line end:
         // its estimated height is only a placeholder until measured.
@@ -4500,7 +4503,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     None => region,
                 });
                 let job_id = self.allocate_layout_job_id()?;
-                let request = prepare_layout_job(
+                let mut request = prepare_layout_job(
                     &self.document,
                     &mut staged_layout,
                     requirements,
@@ -4509,13 +4512,19 @@ impl<P: TextMeasurementProvider> Core<P> {
                     region,
                     LayoutCancellationToken::new(),
                 )?;
-                let candidate = {
+                let mut candidate = {
                     let view = self
                         .views
                         .get_mut(&view_id)
                         .expect("view remains attached during serial layout");
+                    request.capture_wrap_checkpoints(
+                        &self.document,
+                        &staged_layout,
+                        &view.long_line_checkpoints,
+                    );
                     compute_layout_job(&mut view.engine, &request, immediate_layout_context)?
                 };
+                new_checkpoints = candidate.take_streamed_checkpoints();
                 install_layout_job(
                     &mut staged_layout,
                     LayoutInstallTarget {
@@ -5102,10 +5111,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     replaced.start.saturating_sub(128).max(base_range.start),
                 )
                 .and_then(|checkpoint| {
-                    checkpoint.for_unchanged_prefix(
-                        full_range.clone(),
-                        replaced.start.saturating_sub(128),
-                    )
+                    checkpoint.for_unchanged_prefix(full_range.clone(), replaced.start)
                 })
         };
         let to_base = |offset: usize, end: bool| {
@@ -16053,6 +16059,72 @@ mod long_line_focus_tests {
         );
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         assert!(!core.document().is_dirty());
+    }
+
+    #[test]
+    fn a_new_break_in_the_following_word_reflows_the_row_before_a_checkpoint() {
+        // The second slice ends inside a 500-byte word. Its first 134 bytes
+        // will fit beside the preceding prose if a space is inserted there.
+        let prefix = "abc ".repeat(32_669);
+        let at = prefix.len() + 134;
+        let source = prefix + &"x".repeat(500) + " " + &"abc ".repeat(512) + "\ntail";
+        let mut core = Core::new(Document::new(source));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 2200., 50.);
+        let editor = core.add_view(MockTextMeasurementProvider::new(), 2200., 50.);
+        let viewport = |core: &mut Core<MockTextMeasurementProvider>, top: f32| {
+            let region = ViewportLayoutRegion::new(0..2, top, 50.)
+                .unwrap()
+                .with_horizontal_focus(if top == 0. { 0 } else { at + 300 }, None);
+            let request = core
+                .prepare_view_layout_job(
+                    view,
+                    LayoutJobPriority::NewlyExposedRows,
+                    LayoutJobRegion::Viewport(region),
+                    LayoutCancellationToken::new(),
+                )
+                .unwrap();
+            let mut worker = LayoutEngine::new(MockTextMeasurementProvider::new());
+            let candidate =
+                compute_layout_job(&mut worker, &request, LayoutExecutionContext::WorkerPool)
+                    .unwrap();
+            core.install_view_layout_job(view, candidate).unwrap();
+        };
+        viewport(&mut core, 9070.);
+        assert!(core.views[&view]
+            .long_line_checkpoints
+            .values()
+            .any(|checkpoint| checkpoint.next_text_offset() == at - 134));
+        // Leave this view at the start while the other view edits the word.
+        viewport(&mut core, 0.);
+        core.handle(
+            editor,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
+        keys(&mut core, editor, "i ");
+        viewport(&mut core, 9070.);
+
+        let mut fresh = ViewLayout::new(2200., 50.);
+        LayoutEngine::new(MockTextMeasurementProvider::new())
+            .relayout(core.document(), &mut fresh)
+            .unwrap();
+        let actual = core.layout(view).unwrap();
+        assert_eq!(
+            actual.hard_line_range_height(0..1).unwrap(),
+            fresh.hard_line_range_height(0..1).unwrap()
+        );
+        for row in actual.snapshot().unwrap().rows.iter() {
+            if row.hard_line_index == 0 {
+                let expected = &fresh.snapshot().unwrap().rows[row.fragment_index];
+                assert_eq!(row.text_range, expected.text_range);
+                assert_eq!(row.y, expected.y);
+            }
+        }
     }
 
     #[test]
