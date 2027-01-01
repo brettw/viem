@@ -42,45 +42,46 @@ impl Document {
         Ok(Some((prepared, cursor)))
     }
 
-    /// Return at a folded source ending replaces its displayed space with the
-    /// paragraph boundary. Literal spaces, hard breaks, and Source retain their
-    /// ordinary editing rules.
+    /// A folded space can be replaced by a paragraph break only when it
+    /// stands alone. A combining mark on the next source row can make the
+    /// space part of a larger grapheme, which must survive the split intact.
+    pub(super) fn replaceable_folded_ending(
+        &self,
+        at: usize,
+    ) -> Result<Option<Range<usize>>, DocumentError> {
+        let projection = self.projection();
+        if projection.text_tree().byte_chunk_at(at).first() != Some(&b' ') {
+            return Ok(None);
+        }
+        let range = at..at + 1;
+        if !projection
+            .is_logical_grapheme_boundary(range.end)
+            .map_err(DocumentError::FormattedTextStorage)?
+            || projection.style_spans_for_region(&range).iter().any(|span| {
+                span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+            })
+        {
+            return Ok(None);
+        }
+        let Some(source) = projection.source_range(range) else {
+            return Ok(None);
+        };
+        let bytes = self.source_bytes_in(source.clone())?;
+        let decoded = self.encoding().decode_region(&bytes, source.start)?;
+        Ok((!normalize(&decoded, self.file_format()).endings.is_empty()).then_some(source))
+    }
+
     pub(super) fn prepare_enter_at_folded_ending(
         &self,
         at: usize,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         if self.format() != Format::Markdown
-            || self
-                .projection()
-                .text_tree()
-                .slice(at..at.saturating_add(1))
-                .as_deref()
-                != Ok(" ")
             || self.projection().table_cell_at(at).is_some()
+            || self.replaceable_folded_ending(at)?.is_none()
         {
             return Ok(None);
         }
         let range = at..at + 1;
-        let Some(source) = self.projection().source_range(range.clone()) else {
-            return Ok(None);
-        };
-        let bytes = self
-            .state()
-            .source
-            .bytes_in(source.clone())
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let decoded = self.encoding().decode_region(&bytes, source.start)?;
-        if normalize(&decoded, self.file_format()).endings.is_empty()
-            || self
-                .projection()
-                .style_spans_for_region(&range)
-                .iter()
-                .any(|span| {
-                    span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
-                })
-        {
-            return Ok(None);
-        }
         if self
             .projection()
             .blocks_for_region(&range)

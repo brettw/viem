@@ -174,6 +174,41 @@ fn enter_replaces_a_folded_source_break_but_preserves_literal_spaces() {
 }
 
 #[test]
+fn enter_keeps_a_folded_space_with_its_combining_mark() {
+    for (source, key, saved) in [
+        ("a\n\u{301}b", Key::Enter, "a\n\n&#32;\u{301}b"),
+        ("1. a\n\u{301}b", Key::Enter, "1. a\n2. &#32;\u{301}b"),
+        ("- a\n  \u{301}b", Key::AltEnter, "- a\n\n  &#32;\u{301}b"),
+    ] {
+        let (mut core, view) = open(source, Format::Markdown);
+        insert_at(&mut core, view, 1);
+        input(&mut core, view, InputEvent::Key(key));
+        assert_eq!(core.document().owned_text(), "a\n \u{301}b");
+        assert_eq!(core.document().source_bytes(), saved.as_bytes());
+        assert_eq!(core.command_state(view).unwrap().cursor(), 2);
+        reopen_and_history(&mut core, view, source.as_bytes());
+    }
+}
+
+#[test]
+fn deleting_a_folded_space_preserves_emphasis_on_either_side() {
+    for (source, keys, saved) in [
+        ("_a_\nb", "llX", "<em>a</em>b"),
+        ("a\n_b_", "lx", "a<em>b</em>"),
+        ("1. _a_.\nxyb", "5l4X", "1. <em>a</em>b"),
+    ] {
+        let (mut core, view) = open(source, Format::Markdown);
+        for ch in keys.chars() {
+            input(&mut core, view, InputEvent::key(ch));
+        }
+        assert_eq!(core.document().owned_text(), "ab");
+        assert_eq!(core.document().source_bytes(), saved.as_bytes());
+        assert_eq!(core.command_state(view).unwrap().cursor(), 1);
+        reopen_and_history(&mut core, view, source.as_bytes());
+    }
+}
+
+#[test]
 fn deleting_a_continuation_lines_last_character_keeps_its_folded_space() {
     for (source, expected, saved) in [("ab\nc", "ab ", "ab "), ("ab\nc\nd", "ab  d", "ab&#32;\nd")]
     {

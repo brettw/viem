@@ -152,33 +152,7 @@ impl Document {
         if !self.can_insert_list_paragraph(at) {
             return Err(DocumentError::UnsupportedFormatting.into());
         }
-        let folded_source = if self
-            .projection()
-            .text_tree()
-            .slice(at..at.saturating_add(1))
-            .as_deref()
-            == Ok(" ")
-            && !self
-                .projection()
-                .style_spans_for_region(&(at..at + 1))
-                .iter()
-                .any(|span| {
-                    span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
-                }) {
-            if let Some(source) = self.projection().source_range(at..at + 1) {
-                let bytes = self
-                    .state()
-                    .source
-                    .bytes_in(source.clone())
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                let decoded = self.encoding().decode_region(&bytes, source.start)?;
-                (!normalize(&decoded, self.file_format()).endings.is_empty()).then_some(source)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let folded_source = self.replaceable_folded_ending(at)?;
         let folded_prefix_end = if let Some(source) = &folded_source {
             let next = self
                 .projection()

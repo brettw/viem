@@ -1324,76 +1324,32 @@ fn repair_flanking_pass(
         // Recognize this exact scope in its edited physical context. Entities
         // and nested closing markers count as punctuation in GFM flanking;
         // whitespace escaping alone cannot keep every such scope representable.
-        let mut first = document
-            .state()
-            .source_hard_lines
-            .line_at_offset(scope.opening.start)
-            .unwrap();
-        let mut last = document
-            .state()
-            .source_hard_lines
-            .line_at_offset(scope.closing.end)
-            .unwrap();
-        for edit in edits.iter().filter(|edit| !edit.replacement.contains('\n')) {
-            if !document
-                .projection()
-                .text_tree()
-                .slice(edit.range.clone())
-                .is_ok_and(|text| text.contains('\n'))
-            {
-                continue;
-            }
-            if let Some(source) = document.projection().source_range(edit.range.clone()) {
-                // Removing a paragraph boundary changes delimiter pairing
-                // across both old physical lines. Parsing either former line
-                // alone would certify a pair that the joined run consumes.
-                if let Some(index) = document
-                    .state()
-                    .source_hard_lines
-                    .line_at_offset(source.start)
-                {
-                    first = first.min(index);
-                }
-                if let Some(index) = document
-                    .state()
-                    .source_hard_lines
-                    .line_at_offset(source.end)
-                {
-                    last = last.max(index);
-                }
+        // A patch can join physical rows even when their ending projected
+        // as a space. Follow consumed line boundaries in both directions so
+        // the parser sees the new neighbors of each delimiter.
+        let lines = &document.state().source_hard_lines;
+        let row = |at| {
+            lines
+                .line_at_offset(at)
+                .and_then(|index| lines.get(index))
+                .ok_or(DocumentError::AmbiguousProjection)
+        };
+        let mut start = row(scope.opening.start)?.start;
+        let mut end = row(scope.closing.end)?.end;
+        for patch in ordered.iter().rev() {
+            if patch.range.start < start && start <= patch.range.end {
+                start = row(patch.range.start)?.start;
             }
         }
-        let context_boundary = |at, after| {
-            let boundary = ordered
-                .iter()
-                .find(|patch| patch.range.start < at && at < patch.range.end)
-                .map_or(at, |patch| {
-                    if after {
-                        patch.range.end
-                    } else {
-                        patch.range.start
-                    }
-                });
-            map(
-                boundary,
-                if after {
-                    Association::AfterInsertion
-                } else {
-                    Association::BeforeInsertion
-                },
-            )
-        };
-        let start = context_boundary(
-            document.state().source_hard_lines.get(first).unwrap().start,
-            false,
-        )?
-        .min(opening.start);
-        let end = context_boundary(
-            document.state().source_hard_lines.get(last).unwrap().end,
-            true,
-        )?
-        .max(closing.end)
-        .min(candidate.len());
+        for patch in &ordered {
+            if patch.range.start < end && end <= patch.range.end {
+                end = row(patch.range.end)?.end;
+            }
+        }
+        let start = map(start, Association::BeforeInsertion)?.min(opening.start);
+        let end = map(end, Association::AfterInsertion)?
+            .max(closing.end)
+            .min(candidate.len());
         let bytes = candidate
             .bytes_in(start..end)
             .ok_or(DocumentError::AmbiguousProjection)?;
