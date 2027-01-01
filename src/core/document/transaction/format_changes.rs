@@ -226,7 +226,7 @@ impl Document {
         // Explicit conversion to Latin-1 authorizes substitution. Ordinary
         // edits continue using the strict encoder and never substitute.
         let lost = if target == super::super::Encoding::Latin1 {
-            decoded.text.chars().filter(|c| *c as u32 > 255).count()
+            decoded.text.chars().filter(|&ch| !target.can_encode(ch)).count()
         } else {
             0
         };
@@ -234,10 +234,10 @@ impl Document {
             decoded
                 .text
                 .chars()
-                .map(|c| if c as u32 > 255 { '?' } else { c })
+                .map(|ch| if target.can_encode(ch) { ch } else { '?' })
                 .collect::<String>()
         } else {
-            decoded.text.clone()
+            decoded.text
         };
         bytes.extend(target.encode_fragment(&converted_text)?);
         let source_patches = byte_difference(&original, &bytes);

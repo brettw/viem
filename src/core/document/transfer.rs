@@ -235,7 +235,7 @@ fn preserve_leading_thematic_rule(
         return Ok(());
     }
     let replacement = document.encoding().encode_fragment("***")?;
-    let marker = decoded.bom_len..decoded.bom_len + replacement.len();
+    let marker = decoded.source_start..decoded.source_start + replacement.len();
     let mut old_cursor = 0;
     let mut new_cursor = 0;
     for patch in patches.iter_mut() {
@@ -415,8 +415,8 @@ pub(super) fn physical_hard_lines(
     }
     let source_end = decoded
         .source_boundary(decoded.text.len())
-        .unwrap_or(decoded.bom_len);
-    let mut start = decoded.bom_len;
+        .unwrap_or(decoded.source_start);
+    let mut start = decoded.source_start;
     let mut result = Vec::with_capacity(expected_count);
     for ending in &normalized.endings {
         if start > ending.source.start || ending.source.end > source_end {

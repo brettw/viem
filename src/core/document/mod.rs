@@ -3080,7 +3080,7 @@ fn build_state_from_decoded(
     } else {
         normalize(&decoded, file_format)
     };
-    let source_content_start = decoded.bom_len;
+    let source_content_start = decoded.source_start;
     let source_content_end = decoded
         .source_boundary(decoded.text.len())
         .unwrap_or(source_content_start);
@@ -3110,7 +3110,7 @@ fn build_state_from_decoded(
         file_format,
         file_format_origin,
         line_ending_evidence,
-        has_bom: decoded.bom_len != 0,
+        has_bom: decoded.source_start != 0,
     })
 }
 

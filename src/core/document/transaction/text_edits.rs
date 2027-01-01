@@ -580,47 +580,25 @@ impl Document {
         Ok(Some(patches))
     }
 
-    /// Translate one line-local Markdown replacement through its discontiguous
-    /// visible provenance. Replacement graphemes occupy the original visible
-    /// runs from left to right; the last run absorbs any additional graphemes.
-    /// This preserves the maximum possible prefix of existing style boundaries
-    /// while leaving every hidden delimiter byte outside the patch set.
     pub(super) fn markdown_line_local_text_rewrite_patches(
         &self,
         formatted_range: &Range<usize>,
         replacement: &str,
     ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
-        let Some(runs) = self
-            .projection()
-            .line_local_visible_source_runs(formatted_range.clone())
+        use super::super::source_edit::{line_local_replacements, RunReplacement};
+
+        let Some(segments) =
+            line_local_replacements(self.projection(), formatted_range.clone(), replacement)
         else {
             return Ok(None);
         };
-        let replacement_graphemes = replacement.graphemes(true).collect::<Vec<_>>();
-        let mut replacement_at = 0usize;
-        let mut patches = Vec::with_capacity(runs.len());
-        let last_run = runs.len() - 1;
-        for (index, run) in runs.into_iter().enumerate() {
-            let remaining = replacement_graphemes.len() - replacement_at;
-            let take = if index == last_run {
-                remaining
-            } else {
-                let original = self
-                    .projection()
-                    .text_tree()
-                    .slice(run.formatted.clone())
-                    .map_err(DocumentError::FormattedTextStorage)?;
-                original.graphemes(true).count().min(remaining)
-            };
-            let segment = replacement_graphemes[replacement_at..replacement_at + take].concat();
-            replacement_at += take;
-            let in_code = self
-                .projection()
-                .markdown_replacement_begins_in_code(&run.formatted);
+        let mut patches = Vec::with_capacity(segments.len());
+        for segment in segments {
+            let RunReplacement { run, text, in_code } = segment?;
             let syntax = if in_code {
-                segment
-            } else if !segment.is_empty()
-                && segment.chars().all(|ch| matches!(ch, ' ' | '\t'))
+                text.to_owned()
+            } else if !text.is_empty()
+                && text.chars().all(|ch| matches!(ch, ' ' | '\t'))
                 && self
                     .projection()
                     .hard_line_at_offset(run.formatted.start)
@@ -631,19 +609,17 @@ impl Document {
             {
                 // Whitespace replacing a complete visible line is authored
                 // text, not an empty physical line or hard-break padding.
-                segment
-                    .chars()
+                text.chars()
                     .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" })
                     .collect()
             } else {
-                self.escape_markdown_source_text(run.source.start, &segment)?
+                self.escape_markdown_source_text(run.source.start, text)?
             };
             patches.push(SourcePatch::primary(
                 run.source,
                 self.state().encoding.encode_fragment(&syntax)?,
             ));
         }
-        debug_assert_eq!(replacement_at, replacement_graphemes.len());
         Ok(Some(patches))
     }
 

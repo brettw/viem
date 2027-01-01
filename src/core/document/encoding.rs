@@ -51,7 +51,8 @@ pub struct DecodingDiagnostic {
 pub(crate) struct DecodedText {
     pub(crate) text: String,
     pub(crate) spans: Vec<DecodedSpan>,
-    pub(crate) bom_len: usize,
+    /// Absolute start of the payload, after any artifact BOM.
+    pub(crate) source_start: usize,
     pub(crate) encoding: Encoding,
 }
 
@@ -77,6 +78,7 @@ impl Encoding {
             _ => text.chars().map(|ch| self.scalar_source_width(ch)).sum(),
         }
     }
+
     /// Select the initial textual encoding without interpreting or rewriting
     /// the authoritative source bytes.
     ///
@@ -86,62 +88,79 @@ impl Encoding {
     /// fallback. Deliberately no BOM-less UTF-16 or statistical charset
     /// guessing is performed.
     pub fn detect(bytes: &[u8]) -> Self {
-        detected_bom(bytes).unwrap_or_else(|| {
-            if std::str::from_utf8(bytes).is_ok() {
-                Self::Utf8
-            } else {
-                Self::Latin1
-            }
-        })
+        Self::detect_with_utf8(bytes).0
     }
 
-    /// Detect and construct the initial decoded projection without validating
-    /// a valid BOM-less UTF-8 source twice. A malformed BOM-less candidate may
-    /// necessarily scan its valid prefix before the whole source is decoded as
-    /// Latin-1, but it never constructs and discards a UTF-8 projection.
-    pub(crate) fn detect_and_decode(bytes: &[u8]) -> Result<DecodedText, DocumentError> {
-        if let Some(encoding) = detected_bom(bytes) {
-            return encoding.decode(bytes);
+    /// Retain the validation result so opening a BOM-less UTF-8 artifact
+    /// doesn't have to scan it again.
+    fn detect_with_utf8(bytes: &[u8]) -> (Self, Option<&str>) {
+        for encoding in [Self::Utf8, Self::Utf16Le, Self::Utf16Be] {
+            if bytes.starts_with(encoding.bom_bytes()) {
+                return (encoding, None);
+            }
         }
-        record_decode(bytes.len(), false);
         match std::str::from_utf8(bytes) {
-            Ok(valid) => Ok(decode_known_valid_utf8(valid)),
-            Err(_) => Ok(decode_latin1(bytes)),
+            Ok(valid) => (Self::Utf8, Some(valid)),
+            Err(_) => (Self::Latin1, None),
         }
+    }
+
+    pub(crate) fn detect_and_decode(bytes: &[u8]) -> Result<DecodedText, DocumentError> {
+        let (encoding, valid) = Self::detect_with_utf8(bytes);
+        let Some(valid) = valid else {
+            return encoding.decode(bytes);
+        };
+        record_decode(bytes.len(), false);
+        let mut decoded = DecodedText::new(encoding, 0);
+        decoded.push_valid_utf8(0, valid);
+        Ok(decoded)
     }
 
     pub(crate) fn decode(self, bytes: &[u8]) -> Result<DecodedText, DocumentError> {
         record_decode(bytes.len(), false);
         match self {
-            Self::Utf8 => decode_utf8(bytes, true),
-            Self::Latin1 => Ok(decode_latin1(bytes)),
-            Self::Utf16Le => decode_utf16(bytes, Endian::Little, true),
-            Self::Utf16Be => decode_utf16(bytes, Endian::Big, true),
+            Self::Utf16Le if bytes.starts_with(Self::Utf16Be.bom_bytes()) => {
+                return Err(DocumentError::MismatchedBom)
+            }
+            Self::Utf16Be if bytes.starts_with(Self::Utf16Le.bom_bytes()) => {
+                return Err(DocumentError::MismatchedBom)
+            }
+            _ => {}
         }
+        let payload = bytes.strip_prefix(self.bom_bytes()).unwrap_or(bytes);
+        Ok(self.decode_payload(payload, bytes.len() - payload.len()))
     }
 
-    /// Decode one source-rope slice whose endpoints were established by the
-    /// existing encoding/line-ending projection. A regional slice never owns
-    /// the artifact BOM: BOM-looking bytes at its first boundary are ordinary
-    /// content, and emitted source ranges remain snapshot-absolute.
+    /// A region never owns the artifact BOM, even at offset zero. Its first
+    /// scalar is content and all source ranges are snapshot-absolute.
     pub(crate) fn decode_region(
         self,
         bytes: &[u8],
         source_origin: usize,
     ) -> Result<DecodedText, DocumentError> {
         record_decode(bytes.len(), true);
-        let mut decoded = match self {
-            Self::Utf8 => decode_utf8(bytes, false)?,
-            Self::Latin1 => decode_latin1(bytes),
-            Self::Utf16Le => decode_utf16(bytes, Endian::Little, false)?,
-            Self::Utf16Be => decode_utf16(bytes, Endian::Big, false)?,
-        };
-        for span in &mut decoded.spans {
-            span.source.start += source_origin;
-            span.source.end += source_origin;
+        source_origin
+            .checked_add(bytes.len())
+            .ok_or(DocumentError::InternalInconsistency)?;
+        Ok(self.decode_payload(bytes, source_origin))
+    }
+
+    fn decode_payload(self, bytes: &[u8], origin: usize) -> DecodedText {
+        let mut decoded = DecodedText::new(self, origin);
+        match self {
+            Self::Utf8 => decoded.decode_utf8(bytes),
+            Self::Latin1 => decoded.decode_latin1(bytes),
+            Self::Utf16Le => decoded.decode_utf16(bytes, u16::from_le_bytes),
+            Self::Utf16Be => decoded.decode_utf16(bytes, u16::from_be_bytes),
         }
-        decoded.bom_len = source_origin;
-        Ok(decoded)
+        decoded
+    }
+
+    pub(super) fn can_encode(self, ch: char) -> bool {
+        match self {
+            Self::Latin1 => ch <= '\u{ff}',
+            Self::Utf8 | Self::Utf16Le | Self::Utf16Be => true,
+        }
     }
 
     pub(crate) fn encode_fragment(self, text: &str) -> Result<Vec<u8>, DocumentError> {
@@ -150,14 +169,13 @@ impl Encoding {
             Self::Latin1 => {
                 let mut result = Vec::with_capacity(text.len());
                 for ch in text.chars() {
-                    let value = ch as u32;
-                    if value > 0xff {
+                    if !self.can_encode(ch) {
                         return Err(DocumentError::UnrepresentableCharacter {
                             encoding: self,
                             character: ch,
                         });
                     }
-                    result.push(value as u8);
+                    result.push(ch as u8);
                 }
                 Ok(result)
             }
@@ -196,46 +214,37 @@ fn record_decode(bytes: usize, regional: bool) {
     });
 }
 
-fn detected_bom(bytes: &[u8]) -> Option<Encoding> {
-    if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-        Some(Encoding::Utf8)
-    } else if bytes.starts_with(&[0xff, 0xfe]) {
-        Some(Encoding::Utf16Le)
-    } else if bytes.starts_with(&[0xfe, 0xff]) {
-        Some(Encoding::Utf16Be)
-    } else {
-        None
-    }
-}
-
-fn decode_known_valid_utf8(valid: &str) -> DecodedText {
-    let mut text = String::with_capacity(valid.len());
-    let mut spans = Vec::new();
-    push_valid_utf8(&mut text, &mut spans, 0, valid);
-    DecodedText {
-        text,
-        spans,
-        bom_len: 0,
-        encoding: Encoding::Utf8,
-    }
-}
-
 impl DecodedText {
+    fn new(encoding: Encoding, source_start: usize) -> Self {
+        Self {
+            encoding,
+            source_start,
+            text: String::new(),
+            spans: Vec::new(),
+        }
+    }
+
     /// Compatibility iteration for format parsers: scalar records are values
     /// produced on demand, never a second retained table.
     pub(crate) fn scalar_spans(&self) -> impl Iterator<Item = DecodedSpan> + '_ {
         self.spans.iter().flat_map(move |span| {
-            self.text[span.decoded.clone()].char_indices().scan(span.source.start, move |source, (at, ch)| {
-                let width = if span.diagnostic.is_some() { span.source.len() }
-                    else { self.encoding.scalar_source_width(ch) };
-                let result = DecodedSpan {
-                    decoded: span.decoded.start + at..span.decoded.start + at + ch.len_utf8(),
-                    source: *source..*source + width,
-                    diagnostic: span.diagnostic,
-                };
-                *source += width;
-                Some(result)
-            })
+            self.text[span.decoded.clone()].char_indices().scan(
+                span.source.start,
+                move |source, (at, ch)| {
+                    let width = if span.diagnostic.is_some() {
+                        span.source.len()
+                    } else {
+                        self.encoding.scalar_source_width(ch)
+                    };
+                    let result = DecodedSpan {
+                        decoded: span.decoded.start + at..span.decoded.start + at + ch.len_utf8(),
+                        source: *source..*source + width,
+                        diagnostic: span.diagnostic,
+                    };
+                    *source += width;
+                    Some(result)
+                },
+            )
         })
     }
 
@@ -243,247 +252,145 @@ impl DecodedText {
     /// beginning this deliberately returns the first byte after a BOM.
     pub(crate) fn source_boundary(&self, decoded: usize) -> Option<usize> {
         if decoded == 0 {
-            return Some(self.bom_len);
+            return Some(self.source_start);
         }
-        if decoded == self.text.len() {
-            return self
-                .spans
-                .last()
-                .map(|span| span.source.end)
-                .or(Some(self.bom_len));
-        }
-        let following = self
+        let index = self
             .spans
-            .partition_point(|span| span.decoded.start < decoded);
-        if self
-            .spans
-            .get(following)
-            .is_some_and(|span| span.decoded.start == decoded)
-        {
-            return Some(self.spans[following].source.start);
+            .partition_point(|span| span.decoded.end < decoded);
+        let span = self.spans.get(index)?;
+        if decoded == span.decoded.end {
+            return Some(span.source.end);
         }
-        let span = following
-            .checked_sub(1)
-            .and_then(|index| self.spans.get(index))
-            .filter(|span| decoded <= span.decoded.end)?;
-        if decoded == span.decoded.end { return Some(span.source.end); }
-        if span.diagnostic.is_some() { return None; }
+        if span.diagnostic.is_some() {
+            return None;
+        }
         let prefix = self.text.get(span.decoded.start..decoded)?;
         Some(span.source.start + self.encoding.encoded_text_len(prefix))
     }
-}
 
-fn decode_utf8(bytes: &[u8], recognize_bom: bool) -> Result<DecodedText, DocumentError> {
-    let bom_len = usize::from(recognize_bom && bytes.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
-    let mut text = String::new();
-    let mut spans = Vec::new();
-    let mut source = bom_len;
-
-    while source < bytes.len() {
-        match std::str::from_utf8(&bytes[source..]) {
-            Ok(valid) => {
-                push_valid_utf8(&mut text, &mut spans, source, valid);
-                source = bytes.len();
-            }
-            Err(error) => {
-                let valid_len = error.valid_up_to();
-                if valid_len != 0 {
-                    let valid = std::str::from_utf8(&bytes[source..source + valid_len])
-                        .expect("valid_up_to is valid UTF-8");
-                    push_valid_utf8(&mut text, &mut spans, source, valid);
-                    source += valid_len;
+    fn decode_utf8(&mut self, mut bytes: &[u8]) {
+        let mut source = self.source_start;
+        while !bytes.is_empty() {
+            let error = match std::str::from_utf8(bytes) {
+                Ok(valid) => {
+                    self.push_valid_utf8(source, valid);
+                    return;
                 }
+                Err(error) => error,
+            };
+            let (valid, rest) = bytes.split_at(error.valid_up_to());
+            self.push_valid_utf8(
+                source,
+                std::str::from_utf8(valid).expect("valid UTF-8 prefix"),
+            );
+            source += valid.len();
 
-                // `None` means the remaining bytes are a truncated sequence.
-                // They form one opaque projected item; otherwise Rust reports
-                // the exact ill-formed prefix length for this maximal subpart.
-                let (invalid_len, kind) = match error.error_len() {
-                    Some(length) => (length, DecodingDiagnosticKind::InvalidUtf8Sequence),
-                    None => (
-                        bytes.len() - source,
-                        DecodingDiagnosticKind::TruncatedUtf8Sequence,
-                    ),
-                };
-                push_opaque(&mut text, &mut spans, source..source + invalid_len, kind);
-                source += invalid_len;
+            // A truncated final sequence is one opaque item. Otherwise Rust
+            // reports the exact length of the ill-formed prefix.
+            let (width, kind) = match error.error_len() {
+                Some(n) => (n, DecodingDiagnosticKind::InvalidUtf8Sequence),
+                None => (rest.len(), DecodingDiagnosticKind::TruncatedUtf8Sequence),
+            };
+            self.push_opaque(source..source + width, kind);
+            source += width;
+            bytes = &rest[width..];
+        }
+    }
+
+    fn decode_latin1(&mut self, bytes: &[u8]) {
+        self.text.reserve(bytes.len());
+        let mut run_start = self.text.len();
+        for (index, &byte) in bytes.iter().enumerate() {
+            self.push_char(&mut run_start, char::from(byte), self.source_start + index);
+        }
+        self.finish_run(run_start, self.source_start + bytes.len());
+    }
+
+    fn decode_utf16(&mut self, bytes: &[u8], read: impl Fn([u8; 2]) -> u16) {
+        let (pairs, trailing) = bytes.as_chunks::<2>();
+        let mut source = self.source_start;
+        let mut run_start = self.text.len();
+        for scalar in char::decode_utf16(pairs.iter().copied().map(read)) {
+            match scalar {
+                Ok(ch) => {
+                    self.push_char(&mut run_start, ch, source);
+                    source += ch.len_utf16() * 2;
+                }
+                Err(error) => {
+                    let kind = if error.unpaired_surrogate() < 0xdc00 {
+                        DecodingDiagnosticKind::UnpairedUtf16HighSurrogate
+                    } else {
+                        DecodingDiagnosticKind::UnpairedUtf16LowSurrogate
+                    };
+                    self.finish_run(run_start, source);
+                    self.push_opaque(source..source + 2, kind);
+                    run_start = self.text.len();
+                    source += 2;
+                }
             }
         }
-    }
-
-    Ok(DecodedText {
-        text,
-        spans,
-        bom_len,
-        encoding: Encoding::Utf8,
-    })
-}
-
-fn push_valid_utf8(
-    text: &mut String,
-    spans: &mut Vec<DecodedSpan>,
-    source_start: usize,
-    valid: &str,
-) {
-    let decoded_start = text.len();
-    text.push_str(valid);
-    let mut relative = 0;
-    while relative < valid.len() {
-        let mut end = (relative + MAPPING_CHUNK_BYTES).min(valid.len());
-        while !valid.is_char_boundary(end) { end -= 1; }
-        push_regular_span(spans, DecodedSpan {
-            decoded: decoded_start + relative..decoded_start + end,
-            source: source_start + relative..source_start + end,
-            diagnostic: None,
-        });
-        relative = end;
-    }
-}
-
-fn push_regular_span(spans: &mut Vec<DecodedSpan>, span: DecodedSpan) {
-    if let Some(last) = spans.last_mut().filter(|last| {
-        last.diagnostic.is_none() && last.decoded.end == span.decoded.start
-            && last.source.end == span.source.start
-            && span.decoded.end - last.decoded.start <= MAPPING_CHUNK_BYTES
-    }) {
-        last.decoded.end = span.decoded.end;
-        last.source.end = span.source.end;
-    } else {
-        spans.push(span);
-    }
-}
-
-fn push_opaque(
-    text: &mut String,
-    spans: &mut Vec<DecodedSpan>,
-    source: Range<usize>,
-    kind: DecodingDiagnosticKind,
-) {
-    let decoded_start = text.len();
-    text.push('\u{fffd}');
-    spans.push(DecodedSpan {
-        decoded: decoded_start..text.len(),
-        source,
-        diagnostic: Some(kind),
-    });
-}
-
-fn decode_latin1(bytes: &[u8]) -> DecodedText {
-    let mut text = String::with_capacity(bytes.len());
-    let mut spans = Vec::new();
-    for (source_start, byte) in bytes.iter().copied().enumerate() {
-        let decoded_start = text.len();
-        text.push(char::from(byte));
-        push_regular_span(&mut spans, DecodedSpan {
-            decoded: decoded_start..text.len(),
-            source: source_start..source_start + 1,
-            diagnostic: None,
-        });
-    }
-    DecodedText {
-        text,
-        spans,
-        bom_len: 0,
-        encoding: Encoding::Latin1,
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Endian {
-    Little,
-    Big,
-}
-
-fn decode_utf16(
-    bytes: &[u8],
-    endian: Endian,
-    recognize_bom: bool,
-) -> Result<DecodedText, DocumentError> {
-    let expected_bom = match endian {
-        Endian::Little => [0xff, 0xfe],
-        Endian::Big => [0xfe, 0xff],
-    };
-    let opposite_bom = match endian {
-        Endian::Little => [0xfe, 0xff],
-        Endian::Big => [0xff, 0xfe],
-    };
-    if recognize_bom && bytes.starts_with(&opposite_bom) {
-        return Err(DocumentError::MismatchedBom);
-    }
-    let bom_len = usize::from(recognize_bom && bytes.starts_with(&expected_bom)) * 2;
-    let read = |offset: usize| -> u16 {
-        let pair = [bytes[offset], bytes[offset + 1]];
-        match endian {
-            Endian::Little => u16::from_le_bytes(pair),
-            Endian::Big => u16::from_be_bytes(pair),
-        }
-    };
-    let encoding = match endian {
-        Endian::Little => Encoding::Utf16Le,
-        Endian::Big => Encoding::Utf16Be,
-    };
-
-    let mut text = String::new();
-    let mut spans = Vec::new();
-    let mut source = bom_len;
-    while source < bytes.len() {
-        if source + 1 == bytes.len() {
-            push_opaque(
-                &mut text,
-                &mut spans,
+        self.finish_run(run_start, source);
+        if !trailing.is_empty() {
+            self.push_opaque(
                 source..source + 1,
                 DecodingDiagnosticKind::TruncatedUtf16CodeUnit,
             );
-            source += 1;
-            continue;
         }
-
-        let first = read(source);
-        let (ch, width) = if (0xd800..=0xdbff).contains(&first) {
-            if source + 3 >= bytes.len() || !(0xdc00..=0xdfff).contains(&read(source + 2)) {
-                push_opaque(
-                    &mut text,
-                    &mut spans,
-                    source..source + 2,
-                    DecodingDiagnosticKind::UnpairedUtf16HighSurrogate,
-                );
-                source += 2;
-                continue;
-            }
-            let second = read(source + 2);
-            let scalar = 0x10000 + (((first as u32 - 0xd800) << 10) | (second as u32 - 0xdc00));
-            (char::from_u32(scalar).expect("valid surrogate pair"), 4)
-        } else if (0xdc00..=0xdfff).contains(&first) {
-            push_opaque(
-                &mut text,
-                &mut spans,
-                source..source + 2,
-                DecodingDiagnosticKind::UnpairedUtf16LowSurrogate,
-            );
-            source += 2;
-            continue;
-        } else {
-            (
-                char::from_u32(first as u32).expect("non-surrogate UTF-16 unit"),
-                2,
-            )
-        };
-
-        let decoded_start = text.len();
-        text.push(ch);
-        push_regular_span(&mut spans, DecodedSpan {
-            decoded: decoded_start..text.len(),
-            source: source..source + width,
-            diagnostic: None,
-        });
-        source += width;
     }
 
-    Ok(DecodedText {
-        text,
-        spans,
-        bom_len,
-        encoding,
-    })
+    fn push_valid_utf8(&mut self, source: usize, valid: &str) {
+        let decoded = self.text.len();
+        self.text.push_str(valid);
+        let mut start = 0;
+        while start < valid.len() {
+            let mut end = (start + MAPPING_CHUNK_BYTES).min(valid.len());
+            while !valid.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.push_regular_span(decoded + start..decoded + end, source + start..source + end);
+            start = end;
+        }
+    }
+
+    /// Keep one unfinished run of valid scalars. Only touch the span table
+    /// at a chunk limit, a decoding error or the end of the input.
+    #[inline(always)]
+    fn push_char(&mut self, run_start: &mut usize, ch: char, source: usize) {
+        if self.text.len() - *run_start + ch.len_utf8() > MAPPING_CHUNK_BYTES {
+            self.finish_run(*run_start, source);
+            *run_start = self.text.len();
+        }
+        self.text.push(ch);
+    }
+
+    fn finish_run(&mut self, run_start: usize, source_end: usize) {
+        if run_start == self.text.len() {
+            return;
+        }
+        let source_start = self
+            .spans
+            .last()
+            .map_or(self.source_start, |span| span.source.end);
+        self.push_regular_span(run_start..self.text.len(), source_start..source_end);
+    }
+
+    fn push_regular_span(&mut self, decoded: Range<usize>, source: Range<usize>) {
+        self.spans.push(DecodedSpan {
+            decoded,
+            source,
+            diagnostic: None,
+        });
+    }
+
+    fn push_opaque(&mut self, source: Range<usize>, kind: DecodingDiagnosticKind) {
+        let start = self.text.len();
+        self.text.push('\u{fffd}');
+        self.spans.push(DecodedSpan {
+            decoded: start..self.text.len(),
+            source,
+            diagnostic: Some(kind),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -491,15 +398,99 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_whole_artifacts_consume_a_leading_bom() {
+        for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
+            let bom = encoding.bom_bytes();
+            let whole = encoding.decode(bom).unwrap();
+            assert!(whole.text.is_empty());
+            assert_eq!(whole.source_boundary(0), Some(bom.len()));
+            for origin in [0, 17] {
+                let region = encoding.decode_region(bom, origin).unwrap();
+                assert_eq!(region.text, "\u{feff}");
+                assert_eq!(region.source_boundary(0), Some(origin));
+                assert_eq!(region.source_boundary(1), None);
+                assert_eq!(region.source_boundary(3), Some(origin + bom.len()));
+                assert_eq!(region.source_boundary(4), None);
+            }
+        }
+        for (encoding, opposite) in [
+            (Encoding::Utf16Le, Encoding::Utf16Be),
+            (Encoding::Utf16Be, Encoding::Utf16Le),
+        ] {
+            let bytes = opposite.bom_bytes();
+            assert!(matches!(
+                encoding.decode(bytes),
+                Err(DocumentError::MismatchedBom)
+            ));
+            assert_eq!(encoding.decode_region(bytes, 0).unwrap().text, "\u{fffe}");
+        }
+    }
+
+    #[test]
+    fn malformed_utf16_does_not_consume_a_following_pair_or_dangling_byte() {
+        use DecodingDiagnosticKind::*;
+        for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
+            let mut bytes = Vec::new();
+            for unit in [0xd800_u16, 0xd83d, 0xde00, 0xdc00, 0xd800] {
+                bytes.extend(if encoding == Encoding::Utf16Le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            bytes.push(0xff);
+            let region = encoding.decode_region(&bytes, 8).unwrap();
+            assert_eq!(region.text, "�😀���");
+            let spans: Vec<_> = region
+                .scalar_spans()
+                .map(|s| (s.source, s.diagnostic))
+                .collect();
+            assert_eq!(
+                spans,
+                [
+                    (8..10, Some(UnpairedUtf16HighSurrogate)),
+                    (10..14, None),
+                    (14..16, Some(UnpairedUtf16LowSurrogate)),
+                    (16..18, Some(UnpairedUtf16HighSurrogate)),
+                    (18..19, Some(TruncatedUtf16CodeUnit)),
+                ]
+            );
+            for span in region.scalar_spans() {
+                assert_eq!(
+                    region.source_boundary(span.decoded.start),
+                    Some(span.source.start)
+                );
+                assert_eq!(
+                    region.source_boundary(span.decoded.end),
+                    Some(span.source.end)
+                );
+                assert_eq!(region.source_boundary(span.decoded.start + 1), None);
+            }
+        }
+    }
+
+    #[test]
     fn regular_encoding_mappings_are_bounded_runs_with_exact_scalar_boundaries() {
-        for encoding in [Encoding::Utf8, Encoding::Latin1, Encoding::Utf16Le, Encoding::Utf16Be] {
-            let small = if encoding == Encoding::Latin1 { "aé\r\nÿ" } else { "aé😀e\u{301}\r\n" };
+        for encoding in [
+            Encoding::Utf8,
+            Encoding::Latin1,
+            Encoding::Utf16Le,
+            Encoding::Utf16Be,
+        ] {
+            let small = if encoding == Encoding::Latin1 {
+                "aé\r\nÿ"
+            } else {
+                "aé😀e\u{301}\r\n"
+            };
             let text = small.repeat(20_000);
             let bytes = encoding.encode_fragment(&text).unwrap();
             let decoded = encoding.decode(&bytes).unwrap();
             assert_eq!(decoded.text, text);
             assert!(decoded.spans.len() <= text.len().div_ceil(MAPPING_CHUNK_BYTES - 4));
-            assert!(decoded.spans.iter().all(|span| span.decoded.len() <= MAPPING_CHUNK_BYTES));
+            assert!(decoded
+                .spans
+                .iter()
+                .all(|span| span.decoded.len() <= MAPPING_CHUNK_BYTES));
             let mut source = 0;
             for span in decoded.scalar_spans() {
                 assert_eq!(span.source.start, source);
@@ -516,6 +507,32 @@ mod tests {
                 }
             }
             assert_eq!(decoded.source_boundary(text.len()), Some(bytes.len()));
+        }
+    }
+
+    #[test]
+    fn regional_mappings_keep_multibyte_characters_whole_at_the_chunk_limit() {
+        let prefix = "x".repeat(MAPPING_CHUNK_BYTES - 1);
+        for (encoding, tail) in [
+            (Encoding::Latin1, "é"),
+            (Encoding::Utf16Le, "😀"),
+            (Encoding::Utf16Be, "😀"),
+        ] {
+            let text = format!("{prefix}{tail}");
+            let bytes = encoding.encode_fragment(&text).unwrap();
+            let origin = 17;
+            let split = origin + encoding.encoded_text_len(&prefix);
+            let decoded = encoding.decode_region(&bytes, origin).unwrap();
+            assert_eq!(decoded.text, text);
+            assert_eq!(decoded.spans.len(), 2);
+            assert_eq!(decoded.spans[0].source, origin..split);
+            assert_eq!(decoded.spans[1].source, split..origin + bytes.len());
+            assert_eq!(decoded.source_boundary(prefix.len()), Some(split));
+            assert_eq!(decoded.source_boundary(prefix.len() + 1), None);
+            assert_eq!(
+                decoded.source_boundary(text.len()),
+                Some(origin + bytes.len())
+            );
         }
     }
 

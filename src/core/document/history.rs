@@ -429,9 +429,7 @@ pub(crate) struct History<T, M = ()> {
     navigated: bool,
     next_change_number: u64,
     next_write_number: u64,
-    save_point: HistoryNodeId,
-    save_point_digest: Option<SourceArtifactDigest>,
-    save_point_source: Option<SourceSnapshotIdentity>,
+    save_point: SavePoint,
     retention: HistoryRetentionPolicy,
     /// Source buffers reachable from retained states, maintained per commit
     /// and pruning rather than recounted from every node.
@@ -462,9 +460,7 @@ struct HistoryCommandCheckpoint<T, M> {
     navigated: bool,
     next_change_number: u64,
     next_write_number: u64,
-    save_point: HistoryNodeId,
-    save_point_digest: Option<SourceArtifactDigest>,
-    save_point_source: Option<SourceSnapshotIdentity>,
+    save_point: SavePoint,
     retention: HistoryRetentionPolicy,
     retention_requested: bool,
     nodes: HashMap<usize, NodeCommandCheckpoint<T, M>>,
@@ -598,6 +594,23 @@ impl HistoryUnitRecord {
     }
 }
 
+/// Keep the exact source identity and its digest together, even when a
+/// checkpoint rolls back a save or retention prunes the saved node.
+#[derive(Clone, Copy)]
+struct SavePoint {
+    node: HistoryNodeId,
+    source: Option<(SourceSnapshotIdentity, SourceArtifactDigest)>,
+}
+
+impl SavePoint {
+    fn capture<T>(node: HistoryNodeId, state: &T, accounting: Option<&HistoryAccounting<T>>) -> Self {
+        Self {
+            node,
+            source: accounting.map(|a| ((a.source_identity)(state), (a.digest)(state))),
+        }
+    }
+}
+
 struct HistoryAccounting<T> {
     source_identity: fn(&T) -> SourceSnapshotIdentity,
     visit_buffers: fn(&T, &mut SourceRetentionVisitor<'_>),
@@ -659,8 +672,7 @@ impl<T, M> History<T, M> {
         let root_change = HistoryChangeNumber::INITIAL;
         let mut source = SourceRetention::default();
         let source_roots = capture_source(&mut source, accounting.as_ref(), &initial);
-        let save_point_digest = accounting.as_ref().map(|value| (value.digest)(&initial));
-        let save_point_source = accounting.as_ref().map(|value| (value.source_identity)(&initial));
+        let save_point = SavePoint::capture(root_id, &initial, accounting.as_ref());
         let node_indexes = HashMap::from([(root_id, 0)]);
         let change_indexes = HashMap::from([(root_change, 0)]);
         let singleton_index_bytes = (node_indexes.capacity() + change_indexes.capacity()) * 48;
@@ -688,9 +700,7 @@ impl<T, M> History<T, M> {
             navigated: false,
             next_change_number: 1,
             next_write_number: 1,
-            save_point: root_id,
-            save_point_digest,
-            save_point_source,
+            save_point,
             retention,
             source,
             accounting,
@@ -883,8 +893,6 @@ impl<T, M> History<T, M> {
             next_change_number: self.next_change_number,
             next_write_number: self.next_write_number,
             save_point: self.save_point,
-            save_point_digest: self.save_point_digest,
-            save_point_source: self.save_point_source,
             retention: self.retention,
             retention_requested: false,
             nodes: HashMap::new(),
@@ -1027,8 +1035,6 @@ impl<T, M> History<T, M> {
         self.next_change_number = checkpoint.next_change_number;
         self.next_write_number = checkpoint.next_write_number;
         self.save_point = checkpoint.save_point;
-        self.save_point_digest = checkpoint.save_point_digest;
-        self.save_point_source = checkpoint.save_point_source;
         self.retention = checkpoint.retention;
         // Both memory ledgers are frozen while a command checkpoint is active. Their
         // roots already describe the restored state; refreshing here would
@@ -1044,11 +1050,16 @@ impl<T, M> History<T, M> {
         true
     }
 
-    fn consume_join(&mut self, grouping: bool) -> bool {
-        let join = std::mem::take(&mut self.join_next) && self.nodes[self.current].parent.is_some();
-        if join { self.group_node = Some(self.current); }
-        self.navigated = false;
-        grouping || join
+    /// Joining extends the current unit unless retention has since made it
+    /// the root. Resolve this before composing maps, consume it only on success.
+    fn group_for_commit(&self, grouping: bool) -> Option<usize> {
+        if self.join_next && self.nodes[self.current].parent.is_some() {
+            Some(self.current)
+        } else if grouping {
+            self.group_node
+        } else {
+            None
+        }
     }
 
     pub(crate) fn begin_group(&mut self) {
@@ -1117,18 +1128,20 @@ impl<T, M> History<T, M> {
 
     pub(crate) fn status(&self) -> HistoryStatus {
         let current = &self.nodes[self.current];
+        let retained_memory_bytes = self.retained_memory_bytes();
+        let live_state_memory_bytes = self.live_state_memory_bytes();
         HistoryStatus {
             current: self.location(self.current),
-            save_point: self.save_point,
+            save_point: self.save_point.node,
             parent: current.parent.map(|parent| self.location(parent)),
             preferred_redo: current.preferred_child.map(|child| self.location(child)),
             node_count: self.nodes.len(),
             redo_branch_count: current.children.len(),
             can_undo: current.parent.is_some(),
             can_redo: current.preferred_child.is_some(),
-            is_dirty: match (&self.accounting, self.save_point_source) {
-                (Some(accounting), Some(saved)) => (accounting.source_identity)(&current.state) != saved,
-                _ => current.id != self.save_point,
+            is_dirty: match (&self.accounting, self.save_point.source) {
+                (Some(accounting), Some((saved, _))) => (accounting.source_identity)(&current.state) != saved,
+                _ => current.id != self.save_point.node,
             },
             undo_summary: current
                 .incoming
@@ -1142,11 +1155,11 @@ impl<T, M> History<T, M> {
             }),
             retention: self.retention,
             retained_source_bytes: self.source.bytes(),
-            retained_memory_bytes: self.retained_memory_bytes(),
-            live_state_memory_bytes: self.live_state_memory_bytes(),
-            additional_history_memory_bytes: self.retained_memory_bytes().saturating_sub(self.live_state_memory_bytes()),
-            save_point_retained: self.node_indexes.contains_key(&self.save_point),
-            save_point_digest: self.save_point_digest,
+            retained_memory_bytes,
+            live_state_memory_bytes,
+            additional_history_memory_bytes: retained_memory_bytes.saturating_sub(live_state_memory_bytes),
+            save_point_retained: self.node_indexes.contains_key(&self.save_point.node),
+            save_point_digest: self.save_point.source.map(|(_, digest)| digest),
         }
     }
 
@@ -1383,14 +1396,9 @@ impl<T, M> History<T, M> {
         // overwrite the state represented by this save point.
         self.end_group();
         self.annotate_saved(self.current);
-        self.save_point = self.nodes[self.current].id;
-        self.save_point_digest = self
-            .accounting
-            .as_ref()
-            .map(|accounting| (accounting.digest)(&self.nodes[self.current].state));
-        self.save_point_source = self.accounting.as_ref()
-            .map(|accounting| (accounting.source_identity)(&self.nodes[self.current].state));
-        self.save_point
+        let current = &self.nodes[self.current];
+        self.save_point = SavePoint::capture(current.id, current.state.as_ref(), self.accounting.as_ref());
+        current.id
     }
 
     /// Establish a retained immutable node as the persisted save point without
@@ -1411,9 +1419,10 @@ impl<T, M> History<T, M> {
         } else {
             self.next_write_number = self.next_write_number.saturating_add(1);
         }
-        self.save_point = location.node;
-        self.save_point_digest = Some(digest);
-        self.save_point_source = Some(source_identity);
+        self.save_point = SavePoint {
+            node: location.node,
+            source: Some((source_identity, digest)),
+        };
         location
     }
 
@@ -1497,9 +1506,7 @@ impl<T, M> History<T, M> {
             return;
         }
         self.refresh_node_memory(self.current);
-        if self.nodes.len() <= 1
-            && !self.exceeds_retention(self.nodes.len(), self.retained_memory_bytes())
-        {
+        if !self.exceeds_retention(self.nodes.len(), self.retained_memory_bytes()) {
             return;
         }
 
@@ -1637,30 +1644,41 @@ impl<T> History<T> {
     /// Document history uses [`History::commit_with_maps`] instead.
     pub(crate) fn commit(&mut self, state: T, grouping: bool) {
         self.refresh_node_memory(self.current);
-        let source_roots = capture_source(&mut self.source, self.accounting.as_ref(), &state);
-        let grouping = self.consume_join(grouping);
-        if grouping {
-            if let Some(group) = self.group_node {
-                debug_assert_eq!(group, self.current);
-                self.checkpoint_node_content(group);
-                let previous = std::mem::replace(&mut self.nodes[group].state, Arc::new(state));
-                let replaced = std::mem::replace(&mut self.nodes[group].source_roots, source_roots);
-                self.source.release(replaced);
-                self.enforce_retention();
-                drop(previous);
-                return;
-            }
+        if let Some(group) = self.group_for_commit(grouping) {
+            let previous = self.extend_group(group, state);
+            self.enforce_retention();
+            drop(previous);
+        } else {
+            self.push_node(state, grouping, None);
         }
-        self.push_node(state, source_roots, grouping, None);
+    }
+}
+
+impl<T, M: Clone> History<T, M> {
+    /// The old state must stay alive through the caller's memory ledger
+    /// refresh, which retires references keyed by allocation address.
+    #[must_use]
+    fn replace_state(&mut self, index: usize, state: T) -> Arc<T> {
+        let roots = capture_source(&mut self.source, self.accounting.as_ref(), &state);
+        self.checkpoint_node_content(index);
+        let node = &mut self.nodes[index];
+        self.source.release(std::mem::replace(&mut node.source_roots, roots));
+        std::mem::replace(&mut node.state, Arc::new(state))
     }
 
-    fn push_node(
-        &mut self,
-        state: T,
-        source_roots: Vec<SourceRetentionId>,
-        grouping: bool,
-        incoming: Option<HistoryEdge<()>>,
-    ) {
+    #[must_use]
+    fn extend_group(&mut self, group: usize, state: T) -> Arc<T> {
+        debug_assert_eq!(group, self.current);
+        self.join_next = false;
+        self.navigated = false;
+        self.group_node = Some(group);
+        self.replace_state(group, state)
+    }
+
+    fn push_node(&mut self, state: T, grouping: bool, incoming: Option<HistoryEdge<M>>) {
+        self.join_next = false;
+        self.navigated = false;
+        let source_roots = capture_source(&mut self.source, self.accounting.as_ref(), &state);
         let parent = self.current;
         self.checkpoint_node(parent);
         let index = self.nodes.len();
@@ -1716,11 +1734,7 @@ impl<T, M: Clone> History<T, M> {
     /// command restores the original record and both memory ledgers.
     pub(crate) fn replace_node_state(&mut self, node: HistoryNodeId, state: T) -> bool {
         let Some(&index) = self.node_indexes.get(&node) else { return false };
-        let source_roots = capture_source(&mut self.source, self.accounting.as_ref(), &state);
-        self.checkpoint_node_content(index);
-        let previous = std::mem::replace(&mut self.nodes[index].state, Arc::new(state));
-        let replaced = std::mem::replace(&mut self.nodes[index].source_roots, source_roots);
-        self.source.release(replaced);
+        let previous = self.replace_state(index, state);
         self.refresh_node_memory(index);
         drop(previous);
         true
@@ -1754,74 +1768,28 @@ impl<T, M: HistoryEdgeMap> History<T, M> {
         let reverse = forward.inverted()?;
         forward.check_then(&reverse)?;
         reverse.check_then(&forward)?;
-        let join = self.join_next && self.nodes[self.current].parent.is_some();
-        let grouping = grouping || join;
-        let group = if join { Some(self.current) } else { self.group_node };
-
-        if grouping {
-            if let Some(group) = group {
-                debug_assert_eq!(group, self.current);
-                let edge = self.nodes[group]
-                    .incoming
-                    .as_ref()
-                    .expect("a non-root group node has an incoming edge");
-                let composed_forward = edge.map.then(&forward)?;
-                self.consume_join(grouping);
-                let source_roots = capture_source(&mut self.source, self.accounting.as_ref(), &state);
-                self.checkpoint_node_content(group);
-                let previous_state = std::mem::replace(&mut self.nodes[group].state, Arc::new(state));
-                // The previous state stays alive until its references are released.
-                let replaced = std::mem::replace(&mut self.nodes[group].source_roots, source_roots);
-                self.source.release(replaced);
-                let edge = self.nodes[group]
-                    .incoming
-                    .as_mut()
-                    .expect("a non-root group node has an incoming edge");
-                let previous_map = std::mem::replace(&mut edge.map, composed_forward);
-                edge.record.append(transaction, Some(restoration));
-                self.enforce_retention();
-                drop((previous_state, previous_map));
-                return Ok(());
-            }
-        }
-
-        self.consume_join(grouping);
-        let source_roots = capture_source(&mut self.source, self.accounting.as_ref(), &state);
-        let parent = self.current;
-        self.checkpoint_node(parent);
-        let index = self.nodes.len();
-        let id = next_node_id();
-        let change = HistoryChangeNumber(self.next_change_number);
-        self.next_change_number = self
-            .next_change_number
-            .checked_add(1)
-            .expect("history change numbers exhausted");
-        self.nodes.push(Node {
-            id,
-            change,
-            timestamp: self.next_timestamp(),
-            creation_write: self.next_write_number - 1,
-            saved_write: None,
-            state: Arc::new(state),
-            parent: Some(parent),
-            children: Vec::new(),
-            preferred_child: None,
-            incoming: Some(HistoryEdge {
+        if let Some(group) = self.group_for_commit(grouping) {
+            let edge = self.nodes[group]
+                .incoming
+                .as_ref()
+                .expect("a non-root group node has an incoming edge");
+            let composed = edge.map.then(&forward)?;
+            let previous_state = self.extend_group(group, state);
+            let edge = self.nodes[group]
+                .incoming
+                .as_mut()
+                .expect("a non-root group node has an incoming edge");
+            let previous_map = std::mem::replace(&mut edge.map, composed);
+            edge.record.append(transaction, Some(restoration));
+            self.enforce_retention();
+            drop((previous_state, previous_map));
+        } else {
+            let edge = HistoryEdge {
                 map: forward,
                 record: HistoryUnitRecord::new(transaction, Some(restoration)),
-            }),
-            source_roots,
-            memory_roots: Vec::new(),
-            memory_metadata_bytes: 0,
-        });
-        self.node_indexes.insert(id, index);
-        self.change_indexes.insert(change, index);
-        self.nodes[parent].children.push(index);
-        self.refresh_node_memory(parent);
-        self.nodes[parent].preferred_child = Some(index);
-        self.current = index;
-        self.group_node = grouping.then_some(index);
-        self.enforce_retention();
+            };
+            self.push_node(state, grouping, Some(edge));
+        }
         Ok(())
     }
 
@@ -1872,7 +1840,11 @@ impl<T, M: HistoryEdgeMap> History<T, M> {
 }
 
 fn next_node_id() -> HistoryNodeId {
-    HistoryNodeId(NEXT_HISTORY_NODE_ID.fetch_add(1, Ordering::Relaxed))
+    HistoryNodeId(
+        NEXT_HISTORY_NODE_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("history node identity exhausted"),
+    )
 }
 
 #[cfg(test)]
@@ -2148,6 +2120,29 @@ mod tests {
         let replaced = source.replace(0, 5, b"saved".to_vec()).unwrap();
         history.commit(ByteState(replaced), false);
         assert!(history.status().is_dirty);
+    }
+
+    #[test]
+    fn rollback_restores_the_saved_source_after_a_grouped_replacement() {
+        let original = SourceSnapshot::new(b"saved".to_vec());
+        let mut history = byte_history(original.clone(), HistoryRetentionPolicy::unlimited());
+        let saved = history.status();
+        let edit = original.replace(0, 1, b"S".to_vec()).unwrap();
+        history.commit(ByteState(edit.clone()), true);
+        let before = history.status();
+
+        history.begin_command_checkpoint();
+        history.commit(ByteState(edit.replace(1, 2, b"A".to_vec()).unwrap()), true);
+        history.mark_saved();
+        assert!(!history.status().is_dirty);
+        assert_ne!(history.status().save_point_digest, saved.save_point_digest);
+        history.rollback_command_checkpoint();
+
+        assert_eq!(history.status(), before);
+        assert_eq!(history.current().0.identity(), edit.identity());
+        assert!(history.undo());
+        assert!(!history.status().is_dirty);
+        assert_eq!(history.current().0.identity(), original.identity());
     }
 
     #[test]

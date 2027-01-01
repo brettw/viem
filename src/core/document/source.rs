@@ -86,6 +86,10 @@ struct Piece {
 }
 
 impl Piece {
+    fn buffer_id(&self) -> usize {
+        Arc::as_ptr(&self.bytes).cast::<u8>() as usize
+    }
+
     fn slice(&self) -> &[u8] {
         &self.bytes[self.start..self.start + self.len]
     }
@@ -166,10 +170,48 @@ impl SourceSnapshot {
             stats.source_full_materializations += 1;
             stats.source_full_materialized_bytes += self.len();
         });
-        let mut result = Vec::with_capacity(self.len());
-        for piece in self.pieces.iter() {
-            result.extend_from_slice(piece.slice());
+        self.copy_bytes(0..self.len())
+    }
+
+    /// Walk only the intersecting leaves. Report both the absolute document
+    /// position and the clipped range in the original immutable buffer.
+    fn visit_pieces(
+        &self,
+        range: Range<usize>,
+        mut visit: impl FnMut(&Piece, usize, Range<usize>),
+    ) {
+        fn walk(
+            node: &Node,
+            at: usize,
+            range: &Range<usize>,
+            visit: &mut impl FnMut(&Piece, usize, Range<usize>),
+        ) {
+            if at >= range.end || at + node.summary() <= range.start {
+                return;
+            }
+            match node.view() {
+                View::Leaf(piece) => {
+                    let begin = at.max(range.start);
+                    let end = (at + piece.len).min(range.end);
+                    let start = piece.start + (begin - at);
+                    visit(piece, begin, start..start + (end - begin));
+                }
+                View::Branch(left, right) => {
+                    walk(left, at, range, visit);
+                    walk(right, at + left.summary(), range, visit);
+                }
+            }
         }
+        if !range.is_empty() {
+            walk(self.pieces.root().expect("nonempty source"), 0, &range, &mut visit);
+        }
+    }
+
+    fn copy_bytes(&self, range: Range<usize>) -> Vec<u8> {
+        let mut result = Vec::with_capacity(range.len());
+        self.visit_pieces(range, |piece, _, slice| {
+            result.extend_from_slice(&piece.bytes[slice]);
+        });
         result
     }
 
@@ -216,41 +258,20 @@ impl SourceSnapshot {
             end: usize,
             document: usize,
         }
-        fn collect(node: &Node, at: usize, range: &Range<usize>, into: &mut Vec<PieceRange>) {
-            if at >= range.end || at + node.summary() <= range.start {
-                return;
-            }
-            match node.view() {
-                View::Leaf(piece) => {
-                    let begin = at.max(range.start);
-                    let end = (at + piece.len).min(range.end);
-                    into.push(PieceRange {
-                        buffer: Arc::as_ptr(&piece.bytes) as *const u8 as usize,
-                        start: piece.start + begin - at,
-                        end: piece.start + end - at,
-                        document: begin,
-                    });
-                }
-                View::Branch(left, right) => {
-                    collect(left, at, range, into);
-                    collect(right, at + left.summary(), range, into);
-                }
-            }
-        }
-        let mut previous = Vec::new();
-        let mut following = Vec::new();
-        collect(
-            self.pieces.root().expect("nonempty source"),
-            0,
-            &old,
-            &mut previous,
-        );
-        collect(
-            next.pieces.root().expect("nonempty source"),
-            0,
-            &new,
-            &mut following,
-        );
+        let collect = |snapshot: &Self, range| {
+            let mut pieces = Vec::new();
+            snapshot.visit_pieces(range, |piece, document, slice| {
+                pieces.push(PieceRange {
+                    buffer: piece.buffer_id(),
+                    start: slice.start,
+                    end: slice.end,
+                    document,
+                });
+            });
+            pieces
+        };
+        let previous = collect(self, old.clone());
+        let following = collect(next, new.clone());
         // A repeated/moved buffer can overlap many pieces. Bound the work and
         // scratch metadata in that unusual case; one exact hull remains valid.
         let match_limit = (previous.len() + following.len()).saturating_mul(4);
@@ -315,9 +336,7 @@ impl SourceSnapshot {
         changes
     }
 
-    /// Materialize only one validated byte range. Splitting a persistent rope
-    /// clones the logarithmic path while retaining its immutable buffers, so a
-    /// ranged write does not first flatten an unrelated multi-megabyte source.
+    /// Materialize a validated byte range without splitting or flattening the rope.
     pub(crate) fn bytes_in(&self, range: Range<usize>) -> Option<Vec<u8>> {
         if range.start > range.end || range.end > self.len() {
             return None;
@@ -326,13 +345,7 @@ impl SourceSnapshot {
             stats.source_range_materializations += 1;
             stats.source_range_materialized_bytes += range.len();
         });
-        let (_, suffix) = split(&self.pieces, range.start);
-        let (selected, _) = split(&suffix, range.end - range.start);
-        let mut result = Vec::with_capacity(range.end - range.start);
-        for piece in selected.iter() {
-            result.extend_from_slice(piece.slice());
-        }
-        Some(result)
+        Some(self.copy_bytes(range))
     }
 
     pub(crate) fn artifact_digest(&self) -> SourceArtifactDigest {
@@ -353,10 +366,7 @@ impl SourceSnapshot {
     #[cfg(test)]
     pub(crate) fn visit_retained_buffers(&self, visitor: &mut dyn FnMut(usize, usize)) {
         for piece in self.pieces.iter() {
-            visitor(
-                Arc::as_ptr(&piece.bytes).cast::<u8>() as usize,
-                piece.bytes.len(),
-            );
+            visitor(piece.buffer_id(), piece.bytes.len());
         }
     }
 
@@ -371,10 +381,7 @@ impl SourceSnapshot {
             visitor: &mut super::history_source::SourceRetentionVisitor<'_>,
         ) {
             visitor.node(Arc::as_ptr(node) as usize, |visitor| match node.view() {
-                View::Leaf(piece) => visitor.buffer(
-                    Arc::as_ptr(&piece.bytes).cast::<u8>() as usize,
-                    piece.bytes.len(),
-                ),
+                View::Leaf(piece) => visitor.buffer(piece.buffer_id(), piece.bytes.len()),
                 View::Branch(left, right) => {
                     visit(left, visitor);
                     visit(right, visitor);
@@ -1023,9 +1030,13 @@ mod tests {
                 .wrapping_add(1);
             let end = start + (random as usize) % (reference.len() - start + 1);
             let replacement = vec![b'a' + (step % 26) as u8; step % 5];
+            let inserted_end = start + replacement.len();
             reference.splice(start..end, replacement.iter().copied());
             source = source.replace(start, end, replacement).unwrap();
             assert_eq!(source.bytes(), reference);
+            for range in [0..start, start..inserted_end, inserted_end..reference.len()] {
+                assert_eq!(source.bytes_in(range.clone()).unwrap(), reference[range]);
+            }
         }
         assert!(source.height() < 40, "rope height was {}", source.height());
     }

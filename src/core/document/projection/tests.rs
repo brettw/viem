@@ -250,7 +250,7 @@ fn literal_grapheme_ranges_stream_long_latin1_and_utf16_lines() {
         let bytes = encoding.encode_fragment(&line).unwrap();
         let decoded = encoding.decode(&bytes).unwrap();
         let normalized = super::super::line_endings::normalize_literal(&decoded, FileFormat::Unix);
-        let projection = project_plain(&normalized, Revision(1), decoded.bom_len, bytes.len());
+        let projection = project_plain(&normalized, Revision(1), decoded.source_start, bytes.len());
         let mut source = 0;
         let mut graphemes = 0;
         for (_, item, range) in projection.scan_text().source_grapheme_ranges() {
@@ -296,8 +296,8 @@ fn compact_literal_mapping_matches_dense_oracle_at_every_source_boundary() {
         for format in [FileFormat::Unix, FileFormat::Dos, FileFormat::Mac] {
             let compact = super::super::line_endings::normalize_literal(&decoded, format);
             let dense = normalize(&decoded, format);
-            let compact = project_plain(&compact, Revision(7), decoded.bom_len, bytes.len());
-            let dense = project_plain(&dense, Revision(7), decoded.bom_len, bytes.len());
+            let compact = project_plain(&compact, Revision(7), decoded.source_start, bytes.len());
+            let dense = project_plain(&dense, Revision(7), decoded.source_start, bytes.len());
             assert_eq!(compact.owned_text(), dense.owned_text());
             for source in 0..=bytes.len() {
                 for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
@@ -381,7 +381,7 @@ fn compact_literal_edit_windows_match_dense_source_patches_across_chunks() {
                 let oracle = project_plain(
                     &normalized,
                     document.revision(),
-                    decoded.bom_len,
+                    decoded.source_start,
                     source.len(),
                 );
                 let boundaries = oracle
@@ -416,7 +416,7 @@ fn compact_literal_edit_windows_match_dense_source_patches_across_chunks() {
                 let reopened = project_plain(
                     &normalized,
                     document.revision(),
-                    decoded.bom_len,
+                    decoded.source_start,
                     source.len(),
                 );
                 assert_eq!(

@@ -8,12 +8,10 @@
 //! architectural shortcut.
 
 use super::{
-    Document, DocumentError, DocumentId, Encoding, FileFormat, Format, HardLineSnapshot,
-    PositionDomain, PositionError, Revision, SemanticInlineStyle, StyleId, StyleSheetRevision,
-    TextRange,
+    Document, DocumentId, Encoding, FileFormat, Format, HardLineSnapshot, PositionDomain,
+    PositionError, Revision, SemanticInlineStyle, StyleId, StyleSheetRevision, TextRange,
 };
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Stable identity for a transformation implementation. Versions change when
 /// the same implementation identity changes observable projection or reverse-
@@ -305,123 +303,62 @@ impl TransformationPipelineSnapshot {
 
     /// Propagate one input change through each fused-but-observable stage.
     pub fn invalidate(&self, change: &PipelineInputChange) -> Vec<StageInvalidation> {
+        use PipelineInvalidationReason as Reason;
+        use PipelineInvalidationScope as Scope;
+        use TransformationStageRole as Role;
+
         if change.configuration_changed {
             return self
                 .stages
                 .iter()
                 .map(|stage| StageInvalidation {
                     stage: stage.identity,
-                    scope: PipelineInvalidationScope::FullProjection,
-                    reasons: vec![PipelineInvalidationReason::ConfigurationChanged],
-                })
-                .collect();
-        }
-        if change.source_ranges.is_empty() {
-            return self
-                .stages
-                .iter()
-                .map(|stage| StageInvalidation {
-                    stage: stage.identity,
-                    scope: PipelineInvalidationScope::None,
-                    reasons: Vec::new(),
+                    scope: Scope::FullProjection,
+                    reasons: vec![Reason::ConfigurationChanged],
                 })
                 .collect();
         }
 
-        let first_changed = change
-            .source_ranges
-            .iter()
-            .map(|range| range.start)
-            .min()
-            .expect("a nonempty range list has a first offset");
+        let first_changed = change.source_ranges.iter().map(|range| range.start).min();
+        let mut restart = false;
         self.stages
             .iter()
             .map(|stage| {
-                let (scope, mut reasons) = match stage.role {
-                    TransformationStageRole::EncodingProjection => {
-                        if change.decoder_state_may_change {
-                            (
-                                PipelineInvalidationScope::RestartUntilConvergence {
-                                    source_offset: first_changed,
-                                },
-                                vec![
-                                    PipelineInvalidationReason::SourceBytesChanged,
-                                    PipelineInvalidationReason::DecoderStateMayChange,
-                                ],
-                            )
-                        } else {
-                            (
-                                PipelineInvalidationScope::SourceRanges(
-                                    change.source_ranges.clone(),
-                                ),
-                                vec![PipelineInvalidationReason::SourceBytesChanged],
-                            )
+                let mut reasons = Vec::new();
+                let scope = if let Some(source_offset) = first_changed {
+                    reasons.push(if stage.role == Role::EncodingProjection {
+                        Reason::SourceBytesChanged
+                    } else {
+                        Reason::UpstreamProjectionChanged
+                    });
+                    // Once a stage needs a restart, all downstream stages inherit
+                    // its scope. Each stage reports only its own additional reason.
+                    let local = match stage.role {
+                        Role::EncodingProjection if change.decoder_state_may_change => {
+                            Some(Reason::DecoderStateMayChange)
                         }
-                    }
-                    TransformationStageRole::LineEndingInterpretation => {
-                        if change.decoder_state_may_change || change.hard_lines_may_change {
-                            let mut reasons =
-                                vec![PipelineInvalidationReason::UpstreamProjectionChanged];
-                            if change.hard_lines_may_change {
-                                reasons.push(
-                                    PipelineInvalidationReason::HardLineInterpretationMayChange,
-                                );
-                            }
-                            (
-                                PipelineInvalidationScope::RestartUntilConvergence {
-                                    source_offset: first_changed,
-                                },
-                                reasons,
-                            )
-                        } else {
-                            (
-                                PipelineInvalidationScope::SourceRanges(
-                                    change.source_ranges.clone(),
-                                ),
-                                vec![PipelineInvalidationReason::UpstreamProjectionChanged],
-                            )
+                        Role::LineEndingInterpretation if change.hard_lines_may_change => {
+                            Some(Reason::HardLineInterpretationMayChange)
                         }
-                    }
-                    TransformationStageRole::LosslessFormatProjection => {
-                        if self.configuration.format != Format::PlainText
-                            || change.decoder_state_may_change
-                            || change.hard_lines_may_change
+                        Role::LosslessFormatProjection
+                            if self.configuration.format != Format::PlainText =>
                         {
-                            let mut reasons =
-                                vec![PipelineInvalidationReason::UpstreamProjectionChanged];
-                            if self.configuration.format != Format::PlainText {
-                                reasons.push(PipelineInvalidationReason::FormatStateMayChange);
-                            }
-                            (
-                                PipelineInvalidationScope::RestartUntilConvergence {
-                                    source_offset: first_changed,
-                                },
-                                reasons,
-                            )
-                        } else {
-                            (
-                                PipelineInvalidationScope::SourceRanges(
-                                    change.source_ranges.clone(),
-                                ),
-                                vec![PipelineInvalidationReason::UpstreamProjectionChanged],
-                            )
+                            Some(Reason::FormatStateMayChange)
                         }
+                        _ => None,
+                    };
+                    if let Some(reason) = local {
+                        reasons.push(reason);
+                        restart = true;
                     }
-                    TransformationStageRole::FormattedDocumentAssembly => (
-                        if self.configuration.format != Format::PlainText
-                            || change.decoder_state_may_change
-                            || change.hard_lines_may_change
-                        {
-                            PipelineInvalidationScope::RestartUntilConvergence {
-                                source_offset: first_changed,
-                            }
-                        } else {
-                            PipelineInvalidationScope::SourceRanges(change.source_ranges.clone())
-                        },
-                        vec![PipelineInvalidationReason::UpstreamProjectionChanged],
-                    ),
+                    if restart {
+                        Scope::RestartUntilConvergence { source_offset }
+                    } else {
+                        Scope::SourceRanges(change.source_ranges.clone())
+                    }
+                } else {
+                    Scope::None
                 };
-                reasons.dedup();
                 StageInvalidation {
                     stage: stage.identity,
                     scope,
@@ -478,28 +415,14 @@ impl TransformationPipelineSnapshot {
             },
             TransformationStageRole::EncodingProjection => match intent {
                 PipelineEditIntent::ReplaceText { replacement } => {
-                    let literal = self.markdown_literal_replacement_text(range, replacement);
-                    match self
-                        .configuration
-                        .encoding
-                        .encode_fragment(literal.as_deref().unwrap_or(replacement))
-                    {
-                        Ok(_) => StageEditDisposition::Translated,
-                        Err(DocumentError::UnrepresentableCharacter {
-                            encoding,
-                            character,
-                        }) => StageEditDisposition::NeedsPolicy(
+                    match self.unrepresentable_replacement(range, replacement) {
+                        None => StageEditDisposition::Translated,
+                        Some(character) => StageEditDisposition::NeedsPolicy(
                             PipelinePolicyRequest::UnrepresentableCharacter {
-                                encoding,
+                                encoding: self.configuration.encoding,
                                 character,
                             },
                         ),
-                        Err(_) => {
-                            // `encode_fragment` currently has only the exact
-                            // unrepresentable-text failure. Keep a deterministic
-                            // conservative result if that contract grows.
-                            StageEditDisposition::PassThrough
-                        }
                     }
                 }
                 _ => StageEditDisposition::PassThrough,
@@ -507,54 +430,39 @@ impl TransformationPipelineSnapshot {
         }
     }
 
-    /// Mirror the Markdown translator's line-local source-run distribution.
-    /// Prose segments become character references before encoding; only code
-    /// segments still require their literal characters to be representable.
-    fn markdown_literal_replacement_text(
-        &self,
-        range: TextRange,
-        replacement: &str,
-    ) -> Option<String> {
-        if self.configuration.encoding != Encoding::Latin1
-            || replacement.chars().all(|ch| ch as u32 <= 0xff)
-        {
+    /// Markdown prose can use numeric references. Only the characters
+    /// assigned to literal code must be representable in the source encoding.
+    fn unrepresentable_replacement(&self, range: TextRange, replacement: &str) -> Option<char> {
+        let encoding = self.configuration.encoding;
+        if encoding != Encoding::Latin1 {
             return None;
         }
-        let projection = self.markdown_projection.as_ref()?;
+        let unrepresentable = |text: &str| text.chars().find(|&ch| !encoding.can_encode(ch));
+        let first = unrepresentable(replacement)?;
+        let Some(projection) = &self.markdown_projection else {
+            return Some(first);
+        };
         let range = range.start().offset()..range.end().offset();
         if !replacement.contains('\n') {
-            if let Some(runs) = projection.line_local_visible_source_runs(range.clone()) {
-                let graphemes = replacement.graphemes(true).collect::<Vec<_>>();
-                let mut at = 0;
-                let mut literal = String::new();
-                let last = runs.len() - 1;
-                for (index, run) in runs.into_iter().enumerate() {
-                    let take = if index == last {
-                        graphemes.len() - at
-                    } else {
-                        projection
-                            .text_tree()
-                            .slice(run.formatted.clone())
-                            .ok()?
-                            .graphemes(true)
-                            .count()
-                            .min(graphemes.len() - at)
+            if let Some(segments) =
+                super::source_edit::line_local_replacements(projection, range.clone(), replacement)
+            {
+                for segment in segments {
+                    let Ok(segment) = segment else {
+                        return Some(first);
                     };
-                    if projection.markdown_replacement_begins_in_code(&run.formatted) {
-                        for grapheme in &graphemes[at..at + take] {
-                            literal.push_str(grapheme);
+                    if segment.in_code {
+                        if let Some(ch) = unrepresentable(segment.text) {
+                            return Some(ch);
                         }
                     }
-                    at += take;
                 }
-                return Some(literal);
+                return None;
             }
         }
-        Some(if projection.markdown_replacement_begins_in_code(&range) {
-            replacement.to_owned()
-        } else {
-            String::new()
-        })
+        projection
+            .markdown_replacement_begins_in_code(&range)
+            .then_some(first)
     }
 
     fn format_stage_disposition(&self, intent: &PipelineEditIntent) -> StageEditDisposition {
@@ -690,7 +598,9 @@ impl Document {
             configuration,
             stages,
             hard_lines: self.hard_line_snapshot(),
-            markdown_projection: (self.format() == Format::Markdown)
+            markdown_projection: self
+                .format()
+                .is_markdown()
                 .then(|| self.projection().clone()),
         }
     }
@@ -875,6 +785,8 @@ mod tests {
             (Format::Markdown, "```\ncode\n```", 0..4, "中", false),
             (Format::Markdown, "a `b`", 0..3, "中", true),
             (Format::Markdown, "a `b`", 0..3, "AA中", false),
+            (Format::Markdown, "a `b`", 0..3, "e\u{301}中X", true),
+            (Format::Markdown, "a `b`", 0..3, "e\u{301}Axy中", false),
             (Format::PlainText, "prose", 0..5, "中", false),
         ] {
             let mut document =
@@ -911,11 +823,25 @@ mod tests {
                     }
                 ));
             }
+            let original = document.source_bytes();
             assert_eq!(
                 document.replace(selected, replacement).is_ok(),
                 supported,
                 "{format:?} {source} {replacement}"
             );
+            if supported {
+                let changed = document.source_bytes();
+                let reopened =
+                    Document::from_bytes(changed.clone(), Encoding::Latin1, format).unwrap();
+                assert_eq!(reopened.owned_text(), replacement);
+                assert!(document.undo());
+                assert_eq!(document.source_bytes(), original);
+                assert!(document.redo());
+                assert_eq!(document.source_bytes(), changed);
+            } else {
+                assert_eq!(document.source_bytes(), original);
+                assert_eq!(document.revision(), snapshot.revision());
+            }
             // The original context stays valid after a supported edit.
             assert_eq!(
                 snapshot
@@ -1000,16 +926,28 @@ mod tests {
         assert!(unchanged
             .iter()
             .all(|report| report.scope == PipelineInvalidationScope::None));
-        let configuration = plain.invalidate(&PipelineInputChange {
-            source_ranges: Vec::new(),
-            decoder_state_may_change: false,
-            hard_lines_may_change: false,
-            configuration_changed: true,
-        });
-        assert!(configuration.iter().all(|report| {
-            report.scope == PipelineInvalidationScope::FullProjection
-                && report.reasons == [PipelineInvalidationReason::ConfigurationChanged]
-        }));
+    }
+
+    #[test]
+    fn configuration_changes_override_source_ranges_and_restart_reasons() {
+        let pipeline = Document::new("one\ntwo").transformation_pipeline_snapshot();
+        for source_ranges in [Vec::new(), vec![4..5, 0..1]] {
+            let reports = pipeline.invalidate(&PipelineInputChange {
+                source_ranges,
+                decoder_state_may_change: true,
+                hard_lines_may_change: true,
+                configuration_changed: true,
+            });
+            assert_eq!(reports.len(), pipeline.stages().len());
+            for (report, stage) in reports.iter().zip(pipeline.stages()) {
+                assert_eq!(report.stage, stage.identity);
+                assert_eq!(report.scope, PipelineInvalidationScope::FullProjection);
+                assert_eq!(
+                    report.reasons,
+                    [PipelineInvalidationReason::ConfigurationChanged]
+                );
+            }
+        }
     }
 
     #[test]

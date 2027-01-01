@@ -4,16 +4,8 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 # Potential code quality areas
 
-Not started. These are the remaining critical components from the original
-code quality review, after Markdown Preview mapping and edit transactions.
+These are the remaining critical components from the original code quality review.
 
-- **Source store and encoding.** It holds the bytes that are saved, so a bug
-  there can corrupt or lose a file. Its files are already small and split
-  ([source.rs](src/core/document/source.rs),
-  [encoding.rs](src/core/document/encoding.rs),
-  [pipeline.rs](src/core/document/pipeline.rs),
-  [history.rs](src/core/document/history.rs)), so a pass would be a careful
-  review rather than a cleanup.
 - **Vim command interpreter.** [command/mod.rs](src/core/command/mod.rs) is the
   largest file in the repository (about 24,800 lines), and
   `handle_visual_block_layout_key` is about 600 lines. Splitting it would help

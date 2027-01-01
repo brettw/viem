@@ -2262,7 +2262,7 @@ pub(crate) fn markdown_character_references(
     }
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
-        if ch as u32 > 0xff {
+        if !encoding.can_encode(ch) {
             escaped.push_str(&format!("&#x{:X};", ch as u32));
         } else {
             escaped.push(ch);

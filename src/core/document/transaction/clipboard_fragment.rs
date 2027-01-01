@@ -234,7 +234,7 @@ impl ClipboardFragment {
         let decoded = super::super::Encoding::Utf8.decode(bytes)?;
         let input = super::super::line_endings::normalize(&decoded, FileFormat::Unix);
         let projection =
-            super::super::html::project_fragment(&input, Revision(0), decoded.bom_len, bytes.len());
+            super::super::html::project_fragment(&input, Revision(0), decoded.source_start, bytes.len());
         let text = projection.owned_text();
         let range = 0..text.len();
         let (character_runs, paragraph_runs) = style_runs(&projection, &range)?;

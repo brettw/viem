@@ -8,7 +8,7 @@ impl Document {
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let bytes = self.source_bytes();
         let decoded = self.encoding().decode(&bytes)?;
-        let mut keep = vec![0..decoded.bom_len];
+        let mut keep = vec![0..decoded.source_start];
         keep.sort_by_key(|range| (range.start, range.end));
         let mut patches = Vec::new();
         let mut at = 0;

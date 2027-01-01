@@ -4,6 +4,45 @@
 use super::projection::VisibleSourceRun;
 use super::{BoundaryAffinity, DocumentError, FormattedDocument};
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) struct RunReplacement<'a> {
+    pub run: VisibleSourceRun,
+    pub text: &'a str,
+    pub in_code: bool,
+}
+
+/// Capability checks and patch construction must assign the same graphemes
+/// to literal code. Each visible run takes its original grapheme count and
+/// the final run absorbs any excess. Hidden delimiters remain untouched.
+pub(super) fn line_local_replacements<'a>(
+    projection: &'a FormattedDocument,
+    range: Range<usize>,
+    replacement: &'a str,
+) -> Option<impl ExactSizeIterator<Item = Result<RunReplacement<'a>, DocumentError>> + 'a> {
+    let runs = projection.line_local_visible_source_runs(range)?;
+    let count = runs.len();
+    let mut remaining = replacement.graphemes(true);
+    Some(runs.into_iter().enumerate().map(move |(index, run)| {
+        let rest = remaining.as_str();
+        let text = if index + 1 == count {
+            rest
+        } else {
+            let original = projection
+                .text_tree()
+                .slice(run.formatted.clone())
+                .map_err(DocumentError::FormattedTextStorage)?;
+            for _ in original.graphemes(true) {
+                if remaining.next().is_none() {
+                    break;
+                }
+            }
+            &rest[..rest.len() - remaining.as_str().len()]
+        };
+        let in_code = projection.markdown_replacement_begins_in_code(&run.formatted);
+        Ok(RunReplacement { run, text, in_code })
+    }))
+}
 
 /// Text, paste/IME payloads and replay use one rich-source translation path.
 /// Structural intentions are prepared by their adapter before reaching here.
