@@ -113,7 +113,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             Ok(layout.whitespace_markers(&overlay.layout_text().tree, snapshot, viewport))
         } else {
             Ok(layout.whitespace_markers(
-                self.document.projection().text_tree(),
+                self.view_document(id).projection().text_tree(),
                 snapshot,
                 viewport,
             ))
@@ -137,6 +137,24 @@ mod tests {
             .command
             .unwrap()
             .status
+    }
+
+    #[test]
+    fn source_tab_markers_keep_their_geometry_after_a_preview_query() {
+        let document =
+            Document::from_bytes(b"# x\ty".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut core = Core::new(document);
+        let preview = core.add_view(MockTextMeasurementProvider::new(), 200., 100.);
+        let source = core.add_view(MockTextMeasurementProvider::new(), 200., 100.);
+        core.set_view_presentation(source, crate::document::ViewPresentation::literal())
+            .unwrap();
+
+        assert_eq!(core.view_document(source).format(), Format::Code);
+        let expected = core.whitespace_markers(source).unwrap();
+        assert!(!expected.is_empty());
+
+        assert_eq!(core.view_document(preview).format(), Format::Markdown);
+        assert_eq!(core.whitespace_markers(source).unwrap(), expected);
     }
 
     #[test]
