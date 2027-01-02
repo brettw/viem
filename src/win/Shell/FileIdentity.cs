@@ -43,4 +43,31 @@ internal static class FileIdentity
         if (string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase)) return true;
         var a = Identity(first); return a != null && a == Identity(second);
     }
+
+    internal static bool MatchesAny(string path, string[] others)
+    {
+        if (others.Length == 0) return false;
+        if (others.Any(other => StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(other), path))) return true;
+        var id = Identity(path);
+        return id != null && others.Any(other => Identity(other) == id);
+    }
+
+    // Replacing a separate hard link leaves the original name intact. Replacing
+    // another spelling of the same directory entry would overwrite the original.
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern unsafe uint GetFinalPathNameByHandleW(SafeFileHandle file, char* buffer, uint length, uint flags);
+
+    internal static unsafe string FinalPath(string path)
+    {
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        uint size = GetFinalPathNameByHandleW(file, null, 0, 0);
+        if (size == 0) throw new IOException("Could not resolve the file destination.");
+        var buffer = new char[size];
+        fixed (char* p = buffer)
+        {
+            uint length = GetFinalPathNameByHandleW(file, p, size, 0);
+            if (length == 0 || length >= size) throw new IOException("Could not resolve the file destination.");
+            return new string(p, 0, checked((int)length));
+        }
+    }
 }

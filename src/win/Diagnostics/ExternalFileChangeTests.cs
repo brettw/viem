@@ -56,6 +56,14 @@ internal static partial class ExternalFileChangeTests
             await InactiveChanges(preferences, windows, directory);
             await SharedAcknowledgement(preferences, windows, directory);
             await OwnSave(preferences, windows, directory);
+            SaveObservations(directory);
+            RetargetedSave(directory);
+            await SaveAfterPaneClose(preferences, windows, directory, editAgain: false);
+            await SaveAfterPaneClose(preferences, windows, directory, editAgain: true);
+            await ChangeDuringSave(preferences, windows, directory);
+            await ExWriteDuringEdit(preferences, windows, directory);
+            await PartialSave(preferences, windows, directory);
+            await FailedSaveAs(preferences, windows, directory);
             await MissingFileBaselines(preferences, windows, directory);
             await DeletionAndRecreation(preferences, windows, directory);
             await StaleReload(preferences, windows, directory);

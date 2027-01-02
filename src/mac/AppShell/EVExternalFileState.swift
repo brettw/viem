@@ -32,6 +32,31 @@ struct EVFileFingerprint: Equatable, Sendable {
   static let readChunkSize = 1024 * 1024
 
   static func read(_ url: URL) throws -> Self {
+    try observe(url).fingerprint
+  }
+
+  // A short-lived observation for one overwrite prompt. Never use timestamps
+  // in place of a content fingerprint when comparing against the saved file.
+  struct Observation {
+    let fingerprint: EVFileFingerprint
+    let metadata: stat?
+
+    func stillCurrent(at url: URL) -> Bool {
+      guard let old = metadata, old.st_ctimespec.tv_nsec != 0,
+            old.st_mtimespec.tv_nsec != 0 else { return false }
+      var now = stat()
+      return url.withUnsafeFileSystemRepresentation { path in
+        guard let path, stat(path, &now) == 0 else { return false }
+        return old.st_dev == now.st_dev && old.st_ino == now.st_ino &&
+          old.st_size == now.st_size && old.st_mtimespec.tv_sec == now.st_mtimespec.tv_sec &&
+          old.st_mtimespec.tv_nsec == now.st_mtimespec.tv_nsec &&
+          old.st_ctimespec.tv_sec == now.st_ctimespec.tv_sec &&
+          old.st_ctimespec.tv_nsec == now.st_ctimespec.tv_nsec
+      }
+    }
+  }
+
+  static func observe(_ url: URL) throws -> Observation {
     guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let (descriptor, openError) = try url.withUnsafeFileSystemRepresentation { path -> (Int32, Int32) in
       guard let path else { throw CocoaError(.fileReadInvalidFileName) }
@@ -39,19 +64,25 @@ struct EVFileFingerprint: Equatable, Sendable {
       return (descriptor, errno)
     }
     if descriptor < 0 {
-      if openError == ENOENT { return Self(digest: nil, device: nil, inode: nil) }
+      if openError == ENOENT {
+        return Observation(fingerprint: Self(digest: nil, device: nil, inode: nil), metadata: nil)
+      }
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(openError),
         userInfo: [NSFilePathErrorKey: url.path])
     }
     let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     defer { try? file.close() }
-    return try read(from: file)
+    return try observe(from: file)
   }
 
   /// Consumes a newly opened descriptor using one reusable buffer. Descriptor
   /// metadata identifies the bytes actually hashed even if the pathname is
   /// replaced during the read. The caller retains ownership of the descriptor.
   static func read(from file: FileHandle) throws -> Self {
+    try observe(from: file).fingerprint
+  }
+
+  private static func observe(from file: FileHandle) throws -> Observation {
     let descriptor = file.fileDescriptor
     var metadata = stat()
     guard fstat(descriptor, &metadata) == 0 else {
@@ -74,8 +105,9 @@ struct EVFileFingerprint: Equatable, Sendable {
         hash.update(bufferPointer: UnsafeRawBufferPointer(start: bytes.baseAddress, count: count))
       }
     }
-    return Self(digest: Data(hash.finalize()),
+    let fingerprint = Self(digest: Data(hash.finalize()),
       device: UInt64(truncatingIfNeeded: metadata.st_dev), inode: UInt64(metadata.st_ino))
+    return Observation(fingerprint: fingerprint, metadata: metadata)
   }
   func change(from previous: Self) -> EVExternalFileChange? {
     if digest == nil { return previous.digest == nil ? nil : .deleted }
@@ -190,14 +222,25 @@ extension EVDocument {
 
   /// A late change is a different disk state, so it needs a fresh choice.
   /// The state already accepted by Save Anyway does not prompt a second time.
-  func authorizeExternalWrite(to url: URL, since expected: EVFileFingerprint) throws -> EVExternalWriteAuthorization {
-    let observed = try EVFileFingerprint.read(url)
-    if let change = observed.change(from: expected) {
-      externalFileChange = change
-      guard confirmExternalOverwrite(change) else { throw CocoaError(.userCancelled) }
-      return EVExternalWriteAuthorization(fingerprint: observed, overwriteApproved: true)
+  nonisolated func authorizeExternalWrite(
+    to url: URL, since expected: EVFileFingerprint,
+    observe: (URL) throws -> EVFileFingerprint.Observation = EVFileFingerprint.observe
+  ) throws -> EVExternalWriteAuthorization {
+    var approved: EVFileFingerprint?
+    while true {
+      let observed = try observe(url)
+      guard let change = observed.fingerprint.change(from: approved ?? expected) else {
+        return EVExternalWriteAuthorization(fingerprint: observed.fingerprint, overwriteApproved: approved != nil)
+      }
+      try onMainActor {
+        self.externalFileChange = change
+        guard self.confirmExternalOverwrite(change) else { throw CocoaError(.userCancelled) }
+      }
+      if observed.stillCurrent(at: url) {
+        return EVExternalWriteAuthorization(fingerprint: observed.fingerprint, overwriteApproved: true)
+      }
+      approved = observed.fingerprint
     }
-    return EVExternalWriteAuthorization(fingerprint: observed, overwriteApproved: false)
   }
 
   func confirmExternalOverwrite(_ change: EVExternalFileChange) -> Bool {

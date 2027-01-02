@@ -261,6 +261,65 @@ final class EVExternalFileChangeTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: replacement), Data("replacement".utf8))
   }
 
+  func testExSaveRejectsAnEditDuringOverwriteConfirmation() throws {
+    let (document, backend, url) = try fixture()
+    try Data("external".utf8).write(to: url)
+    backend.beforeSaveSnapshot = { XCTFail("A stale request should stop before taking a snapshot") }
+    document.externalSaveDecisionHandler = { _ in
+      backend.data = Data("newer edit".utf8)
+      backend.persistenceState.documentRevision += 1
+      backend.persistenceState.isDirty = true
+      return true
+    }
+    let completed = expectation(description: "stale Ex save")
+    document.saveHostRevision(documentID: 1, documentRevision: 0, force: true,
+      to: url, ofType: EVDocument.plainTextType, for: .saveOperation) { error in
+      XCTAssertEqual(error as? EVDocumentHostError, .staleRequest)
+      completed.fulfill()
+    }
+    wait(for: [completed], timeout: 5)
+    XCTAssertEqual(try Data(contentsOf: url), Data("external".utf8))
+    XCTAssertTrue(backend.persistenceState.isDirty)
+  }
+
+  func testLateApprovalReadsAnUnchangedFileOnlyOnceWhenItsVersionIsReliable() throws {
+    let (document, _, url) = try fixture()
+    let original = try EVFileFingerprint.read(url)
+    try Data("external".utf8).write(to: url)
+    document.externalSaveDecisionHandler = { _ in true }
+    var reads = 0
+    let accepted = try document.authorizeExternalWrite(to: url, since: original) { target in
+      reads += 1
+      return try EVFileFingerprint.observe(target)
+    }
+    let current = try EVFileFingerprint.observe(url)
+    XCTAssertTrue(accepted.overwriteApproved)
+    XCTAssertEqual(accepted.fingerprint, current.fingerprint)
+    XCTAssertEqual(reads, current.stillCurrent(at: url) ? 1 : 2)
+  }
+
+  func testLateOverwriteApprovalAppliesOnlyToTheReviewedDiskContents() throws {
+    let (document, backend, url) = try fixture()
+    backend.persistenceState.isDirty = true
+    backend.beforeSaveSnapshot = { try! Data("first change".utf8).write(to: url) }
+    var prompts = 0
+    document.externalSaveDecisionHandler = { _ in
+      prompts += 1
+      guard prompts == 1 else { return false }
+      try! Data("second change".utf8).write(to: url)
+      return true
+    }
+    let completed = expectation(description: "second disk change")
+    document.save(to: url, ofType: EVDocument.plainTextType, for: .saveOperation) { error in
+      XCTAssertEqual((error as? CocoaError)?.code, .userCancelled)
+      completed.fulfill()
+    }
+    wait(for: [completed], timeout: 5)
+    XCTAssertEqual(prompts, 2)
+    XCTAssertEqual(try Data(contentsOf: url), Data("second change".utf8))
+    XCTAssertTrue(backend.persistenceState.isDirty)
+  }
+
   func testNativeWriterRechecksAfterSnapshotPreparation() throws {
     let (document, backend, url) = try fixture()
     backend.data = Data("local".utf8); backend.persistenceState.isDirty = true

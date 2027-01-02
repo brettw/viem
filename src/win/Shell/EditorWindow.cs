@@ -626,74 +626,6 @@ internal sealed partial class EditorWindow : Window
         }
         preferences.Remember(path);
     }
-    internal async Task<bool> Save(EditorPane pane, bool saveAs = false, string? explicitPath = null, bool force = false, bool adoptPath = true, bool native = true)
-    {
-        var doc = pane.Document;
-        using var externalWrite = new ExternalFileWrite(this, doc);
-        string? path = explicitPath == null ? (saveAs ? null : doc.FilePath) : ResolvePath(explicitPath);
-        if (path == null)
-        {
-            var picker = new FileSavePicker { SuggestedFileName = doc.Name == "Untitled" ? "Untitled" : Path.GetFileNameWithoutExtension(doc.Name) };
-            string extension = doc.State.format switch {
-                2 or 5 => ".md",
-                VIEM_FORMAT_CODE when Path.GetExtension(doc.FilePath) is { Length: > 0 } codeExtension => codeExtension,
-                _ => ".txt"
-            };
-            picker.FileTypeChoices.Add(CoreDocument.FormatName(doc.State.format), new List<string> { extension });
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
-            var file = await picker.PickSaveFileAsync(); if (file == null) return false; path = file.Path;
-        }
-        path = Path.GetFullPath(path);
-        if (App.Instance.Windows.SelectMany(w => w.Panes).Any(p => p.Document != doc && p.Document.FilePath is string named && FileIdentity.Same(named, path))) throw new IOException("That file is already open in another document.");
-        bool samePath = string.Equals(doc.FilePath, path, StringComparison.OrdinalIgnoreCase);
-        if (doc.IsReadOnly && samePath && !force)
-        {
-            if (!native) throw new InvalidOperationException("E45: readonly option is set (use ! to override)");
-            if (await Dialog("Read-only document", "Save this document anyway?", "Save Anyway", "Cancel") != ContentDialogResult.Primary) return false;
-        }
-        if (File.Exists(path) && samePath && savedSources.TryGetValue(doc, out var saved) && !force)
-        {
-            byte[] disk = await File.ReadAllBytesAsync(path);
-            if (!SHA256.HashData(disk).AsSpan().SequenceEqual(saved))
-            {
-                var result = await Dialog("File changed on disk", "Another program changed this file. Overwrite its current contents with this document?", "Overwrite", "Cancel");
-                if (result != ContentDialogResult.Primary) return false;
-            }
-        }
-        else if (File.Exists(path) && explicitPath != null && !samePath && !force)
-        { if (await Dialog("Replace file?", $"{path} already exists.", "Replace", "Cancel") != ContentDialogResult.Primary) return false; }
-        var view = pane.View ?? throw new InvalidOperationException("The document has no editor view.");
-        if (view.FireAutocmd("BufWritePre", path) is { } beforeEffects && !await ExecuteEffects(pane, beforeEffects, view))
-            throw new OperationCanceledException();
-        if (view.Outcome.command_status is not (VIEM_COMMAND_STATUS_NONE or VIEM_COMMAND_STATUS_COMPLETE))
-            throw new InvalidOperationException("BufWritePre autocommands failed.");
-        var state = doc.State; byte[] bytes = doc.Source(state.document_revision);
-        DocumentRecovery? replacementRecovery = null;
-        try
-        {
-            if (adoptPath && (!samePath || !recoveries.ContainsKey(doc)))
-            {
-                replacementRecovery = DocumentRecovery.Claim(doc, path, preferences.DirectoryPath, DispatcherQueue, e => pane.Report(e));
-                replacementRecovery.Write(RecoverySnapshot.Capture(doc));
-                if (!await replacementRecovery.Pending) throw new IOException("The new recovery snapshot could not be saved. The previous backup was retained.");
-            }
-            await Task.Run(() => Preferences.AtomicWrite(path, bytes));
-        }
-        catch { replacementRecovery?.Dispose(); throw; }
-        if (samePath || adoptPath)
-        {
-            if (replacementRecovery != null) { if (recoveries.Remove(doc, out var previous)) previous.Dispose(); recoveries[doc] = replacementRecovery; }
-            doc.FilePath = path;
-            foreach (var w in App.Instance.Windows.Where(w => w.Panes.Any(p => p.Document == doc))) w.savedSources[doc] = SHA256.HashData(bytes);
-            missingFileBaselines.Remove(doc);
-            if (doc.State.document_revision == state.document_revision) doc.MarkSaved(state);
-            if (!samePath) doc.RedetectLanguage();
-            preferences.Remember(path);
-        }
-        if (view.FireAutocmd("BufWritePost", path) is { } afterEffects) await ExecuteEffects(pane, afterEffects, view);
-        pane.SetMessage($"Saved {Path.GetFileName(path)}"); UpdateTitle();
-        return true;
-    }
     private bool HasSurvivingView(CoreDocument document, EditorPane? removing = null, bool closingWindow = false)
     {
         if (!closingWindow && Panes.Any(p => p != removing && p.Document == document)) return true;
@@ -869,7 +801,7 @@ internal sealed partial class EditorWindow : Window
                                 if (!await ExWrite(pane, request)) throw new OperationCanceledException();
                             if (pane.Document.IsDirty) throw new InvalidOperationException("The file was saved, but newer edits remain open.");
                             await ClosePane(pane, true); break;
-                        case VIEM_EX_FRONTEND_WRITE_ALL: foreach (var doc in App.Instance.Windows.SelectMany(w => w.Panes).DistinctBy(p => p.Document).Where(p => p.Document.IsDirty).ToArray()) if (!await Save(doc, false, null, force, native: false)) throw new OperationCanceledException(); break;
+                        case VIEM_EX_FRONTEND_WRITE_ALL: await WriteAll(request); break;
                         case VIEM_EX_FRONTEND_WINDOW:
                             if (r.window_command == VIEM_WINDOW_RESIZE_INDEXED) ResizeWindow(pane, r.argument_count, (r.flags & VIEM_EX_FRONTEND_VERTICAL) != 0, r.argument_command, (r.flags & VIEM_EX_FRONTEND_HAS_COUNT) != 0 ? r.window_count : null);
                             else await WindowCommand(pane, r.window_command, (r.flags & VIEM_EX_FRONTEND_HAS_COUNT) != 0 ? r.window_count : 0);

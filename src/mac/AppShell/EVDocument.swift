@@ -658,37 +658,10 @@ public final class EVDocument: NSDocument {
             completionHandler(CocoaError(.userCancelled))
             return
         }
-        let snapshot: EVDocumentSaveSnapshot
-        let sourceFormat: EVSourceFormat
-        let expectedFile: EVFileFingerprint
-        do {
-            try validateDestinationAlias(at: url)
-            expectedFile = try authorizeExternalWrite(to: url).fingerprint
-            sourceFormat = try Self.validateSerializationType(
-                typeName,
-                currentFormat: editorBackend.sourceFormat
-            )
-            try fireSaveAutocmd("BufWritePre", destination: url)
-            snapshot = try editorBackend.nativeSaveSnapshot(typeName: typeName)
-        } catch {
-            completionHandler(error)
-            return
-        }
-
-        save(
-            snapshot: snapshot,
-            sourceFormat: sourceFormat,
-            expectedFile: expectedFile,
-            to: url,
-            ofType: typeName,
-            for: saveOperation,
-            completionHandler: completionHandler
-        )
+        performSave(to: url, ofType: typeName, for: saveOperation,
+                    expected: nil, completionHandler: completionHandler)
     }
 
-    /// Perform a host-requested save only when the raw Ex request still names
-    /// the exact source revision that will be serialized. This closes the race
-    /// between a command turn and an asynchronous AppKit save operation.
     func saveHostRevision(
         documentID: UInt64,
         documentRevision: UInt64,
@@ -698,51 +671,48 @@ public final class EVDocument: NSDocument {
         for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping (Error?) -> Void
     ) {
-        guard !(isReadOnly || editorBackend.persistenceState.isReadOnly) || force else { completionHandler(EVRecoveryError.readOnly); return }
+        guard !(isReadOnly || editorBackend.persistenceState.isReadOnly) || force else {
+            completionHandler(EVRecoveryError.readOnly)
+            return
+        }
+        performSave(to: url, ofType: typeName, for: saveOperation,
+                    expected: (documentID, documentRevision), completionHandler: completionHandler)
+    }
+
+    private func performSave(
+        to url: URL,
+        ofType typeName: String,
+        for saveOperation: NSDocument.SaveOperationType,
+        expected: (documentID: UInt64, revision: UInt64)?,
+        completionHandler: @escaping (Error?) -> Void
+    ) {
+        func validateRequest() throws {
+            guard activeSave == nil else { throw EVDocumentHostError.preparedWriteUnavailable }
+            try validateDestinationAlias(at: url)
+            guard let expected else { return }
+            let state = editorBackend.persistenceState
+            guard state.documentID == expected.documentID, state.documentRevision == expected.revision else {
+                throw EVDocumentHostError.staleRequest
+            }
+        }
+
         let snapshot: EVDocumentSaveSnapshot
         let sourceFormat: EVSourceFormat
         let expectedFile: EVFileFingerprint
         do {
-            try validateDestinationAlias(at: url)
-            sourceFormat = try Self.validateSerializationType(
-                typeName,
-                currentFormat: editorBackend.sourceFormat
-            )
-            let beforeAutocmd = editorBackend.persistenceState
-            guard beforeAutocmd.documentID == documentID,
-                  beforeAutocmd.documentRevision == documentRevision
-            else {
-                completionHandler(EVDocumentHostError.staleRequest)
-                return
-            }
-            expectedFile = try authorizeExternalWrite(to: url).fingerprint
+            try validateRequest()
+            sourceFormat = try Self.validateSerializationType(typeName, currentFormat: editorBackend.sourceFormat)
+            let authorization = try authorizeExternalWrite(to: url)
+            expectedFile = authorization.fingerprint
+            // The overwrite dialog can run other commands. Check the Ex request
+            // again before allowing BufWritePre to edit the source being saved.
+            if authorization.overwriteApproved { try validateRequest() }
             try fireSaveAutocmd("BufWritePre", destination: url)
             snapshot = try editorBackend.nativeSaveSnapshot(typeName: typeName)
         } catch {
             completionHandler(error)
             return
         }
-
-        save(
-            snapshot: snapshot,
-            sourceFormat: sourceFormat,
-            expectedFile: expectedFile,
-            to: url,
-            ofType: typeName,
-            for: saveOperation,
-            completionHandler: completionHandler
-        )
-    }
-
-    private func save(
-        snapshot: EVDocumentSaveSnapshot,
-        sourceFormat: EVSourceFormat,
-        expectedFile: EVFileFingerprint,
-        to url: URL,
-        ofType typeName: String,
-        for saveOperation: NSDocument.SaveOperationType,
-        completionHandler: @escaping (Error?) -> Void
-    ) {
 
         let saveOperation = preservingOriginalOperation(saveOperation, destination: url)
         beginExternalFileWrite()
@@ -801,18 +771,30 @@ public final class EVDocument: NSDocument {
         }
     }
 
+    public override func canAsynchronouslyWrite(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
+    ) -> Bool {
+        activeSave != nil
+    }
+
     public override nonisolated func writeSafely(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
     ) throws {
-        try onMainActor {
+        // The immutable snapshot was captured before AppKit started this write.
+        // Release the main thread before asking it for a decision or UI state.
+        unblockUserInteraction()
+        let expected: EVFileFingerprint? = try onMainActor {
             if self.activeSave == nil { try self.validateDestinationAlias(at: url) }
-            if var save = self.activeSave, EVDocumentIdentity.sameFile(save.destination, url) {
-                save.expectedFile = try self.authorizeExternalWrite(to: url, since: save.expectedFile).fingerprint
-                self.activeSave = save
-            } else {
-                // Direct NSDocument write callers use the same external-change policy.
-                _ = try self.authorizeExternalWrite(to: url)
+            if let save = self.activeSave, EVDocumentIdentity.sameFile(save.destination, url) {
+                return save.expectedFile
             }
+            // Direct NSDocument write callers use the same external-change policy.
+            _ = try self.authorizeExternalWrite(to: url)
+            return nil
+        }
+        if let expected {
+            let accepted = try authorizeExternalWrite(to: url, since: expected)
+            onMainActor { self.activeSave?.expectedFile = accepted.fingerprint }
         }
         let (destination, operation) = onMainActor {
             if self.fileURL?.standardizedFileURL == url.standardizedFileURL,
@@ -956,7 +938,7 @@ public final class EVDocument: NSDocument {
         }
     }
 
-    private nonisolated func onMainActor<T>(
+    nonisolated func onMainActor<T>(
         _ operation: @MainActor @escaping () throws -> T
     ) rethrows -> T {
         if Thread.isMainThread {

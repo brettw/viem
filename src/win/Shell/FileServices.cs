@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Microsoft.UI.Xaml.Controls;
 using Viem.Windows.Core;
 using Viem.Windows.Editor;
 using Viem.Windows.Interop;
@@ -44,12 +43,16 @@ internal sealed partial class EditorWindow
     private async Task RenameDocument(EditorPane pane, string path)
     {
         var doc = pane.Document;
-        using var externalWrite = new ExternalFileWrite(this, doc);
+        using var externalWrite = new ExternalFileWrite(doc);
         if (string.Equals(doc.FilePath, path, StringComparison.OrdinalIgnoreCase)) return;
-        if (App.Instance.Windows.SelectMany(w => w.Panes).Any(p => p.Document != doc && p.Document.FilePath is string named && FileIdentity.Same(named, path)))
-            throw new IOException("That file is already open in another document.");
-        bool exists = File.Exists(path);
-        byte[] baseline = SHA256.HashData(exists ? await File.ReadAllBytesAsync(path) : []);
+        var original = doc.FilePath;
+        var others = OtherOpenPaths(doc);
+        var observed = await Task.Run(() => {
+            SaveDestination.CheckOtherOpenDocuments(others, path);
+            return SaveObservation.Read(path, requireDigest: true);
+        });
+        if (doc.Handle == 0 || pane.Document != doc || doc.FilePath != original)
+            throw new OperationCanceledException();
         var replacement = DocumentRecovery.Claim(doc, path, preferences.DirectoryPath, DispatcherQueue, e => pane.Report(e));
         try
         {
@@ -60,8 +63,7 @@ internal sealed partial class EditorWindow
         if (recoveries.Remove(doc, out var previous)) previous.Dispose();
         recoveries[doc] = replacement;
         doc.FilePath = path;
-        if (exists) missingFileBaselines.Remove(doc); else missingFileBaselines.Add(doc);
-        foreach (var window in App.Instance.Windows.Where(w => w.Panes.Any(p => p.Document == doc))) window.savedSources[doc] = baseline;
+        RecordFileBaseline(doc, observed.Digest ?? SHA256.HashData(Array.Empty<byte>()), observed.Missing);
         doc.RedetectLanguage(); doc.NotifyChanged();
     }
     private static ulong ResolveArgument(EditorPane pane, uint command, ulong count)
@@ -75,35 +77,6 @@ internal sealed partial class EditorWindow
         var result = viem_argument_list_resolve((ulong)args.Count, current < 0 ? ulong.MaxValue : (ulong)current, remembered, command, Math.Max(1, count));
         if (result.status != VIEM_ARGUMENT_RESOLVE_OK) throw new InvalidOperationException(result.status switch { VIEM_ARGUMENT_RESOLVE_EMPTY => "The argument list is empty.", VIEM_ARGUMENT_RESOLVE_BEFORE_FIRST => "Already at the first file.", VIEM_ARGUMENT_RESOLVE_AFTER_LAST => "Already at the last file.", _ => "Invalid argument index." });
         return result.index;
-    }
-    private async Task<bool> ExWrite(EditorPane pane, FrontendRequest request)
-    {
-        var r = request.Value; var doc = pane.Document; var state = doc.State;
-        if (state.document_id != r.document_id || state.document_revision != r.document_revision) throw new InvalidOperationException("The document changed before this file command could run.");
-        bool force = (r.flags & VIEM_EX_FRONTEND_FORCE) != 0;
-        if (doc.IsReadOnly && !force) throw new InvalidOperationException("E45: readonly option is set (use ! to override)");
-        string? requestedPath = request.Text.Length == 0 ? null : request.Text;
-        if ((r.flags & VIEM_EX_FRONTEND_HAS_RANGE) != 0)
-        {
-            using var externalWrite = new ExternalFileWrite(this, doc);
-            string? path = requestedPath == null ? doc.FilePath : ResolvePath(requestedPath);
-            if (path == null) throw new InvalidOperationException("A filename is required to write selected lines.");
-            if (App.Instance.Windows.SelectMany(w => w.Panes).Any(p => p.Document != doc && p.Document.FilePath is string named && FileIdentity.Same(named, path))) throw new IOException("That file is already open in another document.");
-            var (bytes, complete) = HardLineBytes(doc, r);
-            bool same = doc.FilePath != null && FileIdentity.Same(doc.FilePath, path);
-            if (same && !complete && !force) throw new InvalidOperationException("Use ! to replace the current file with only selected lines.");
-            if (File.Exists(path) && !force && await Dialog("Write selected lines?", $"Replace {path} with the selected source lines?", "Replace", "Cancel") != ContentDialogResult.Primary) return false;
-            await Task.Run(() => Preferences.AtomicWrite(path, bytes)); pane.SetMessage("Wrote selected source lines.");
-            if (same)
-            {
-                foreach (var window in App.Instance.Windows.Where(w => w.Panes.Any(p => p.Document == doc))) window.savedSources[doc] = SHA256.HashData(bytes);
-                missingFileBaselines.Remove(doc);
-                if (complete && doc.State.document_revision == state.document_revision) doc.MarkSaved(state);
-            }
-            return true;
-        }
-        bool adopt = r.kind == VIEM_EX_FRONTEND_SAVE_AS || doc.FilePath == null;
-        return await Save(pane, r.kind == VIEM_EX_FRONTEND_SAVE_AS, requestedPath, force, adopt, native: false);
     }
     private static unsafe (byte[] Bytes, bool Complete) HardLineBytes(CoreDocument doc, ViemExFrontendRequest request)
     {

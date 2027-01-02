@@ -1249,17 +1249,22 @@ extension EVDocumentWindowController {
     expected: EVFileFingerprint, completion: @escaping @MainActor (Result<Void, Error>) -> Void
   ) {
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let result = Result { try EVExFileWriter.write(data, to: target, force: force, expected: expected) }
-      DispatchQueue.main.async {
-        if case .failure(let error) = result, error is EVExternalFileError {
+      let result = Result {
+        var fingerprint = expected
+        var overwrite = force
+        while true {
           do {
-            let accepted = try document.authorizeExternalWrite(to: target, since: expected)
-            guard let self else { completion(.failure(CocoaError(.userCancelled))); return }
-            self.writeAuthorizedSnapshot(data, document: document, to: target,
-              force: force || accepted.overwriteApproved, expected: accepted.fingerprint, completion: completion)
-          } catch { completion(.failure(error)) }
-        } else { completion(result) }
+            try EVExFileWriter.write(data, to: target, force: overwrite, expected: fingerprint)
+            return
+          } catch is EVExternalFileError {
+            let next = try document.authorizeExternalWrite(to: target, since: fingerprint)
+            guard self != nil else { throw CocoaError(.userCancelled) }
+            fingerprint = next.fingerprint
+            overwrite = overwrite || next.overwriteApproved
+          }
+        }
       }
+      DispatchQueue.main.async { completion(result) }
     }
   }
 

@@ -281,7 +281,7 @@ internal sealed partial class EditorWindow
         finally { state.Finish(observation.Token, acknowledged); }
     }
 
-    private sealed class ExternalFileWrite(EditorWindow window, CoreDocument document) : IDisposable
+    private sealed class ExternalFileWrite(CoreDocument document) : IDisposable
     {
         private readonly ExternalFileState? state = Begin(document);
         private static ExternalFileState? Begin(CoreDocument document)
@@ -293,7 +293,8 @@ internal sealed partial class EditorWindow
         public void Dispose()
         {
             if (state != null) state.Writes--;
-            window.TrackExternalFile(document);
+            App.Instance.Windows.FirstOrDefault(w => !w.closed && w.Panes.Any(p => p.Document == document))
+                ?.TrackExternalFile(document);
             if (state != null) RequestExternalCheck(state);
         }
     }

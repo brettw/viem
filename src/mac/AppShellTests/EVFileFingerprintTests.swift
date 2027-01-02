@@ -55,4 +55,21 @@ final class EVFileFingerprintTests: XCTestCase {
     // privileges; a failed read must never masquerade as a missing file.
     XCTAssertThrowsError(try EVFileFingerprint.read(url.deletingLastPathComponent()))
   }
+
+  func testPromptReusesOnlyAnUnchangedHighResolutionFileVersion() throws {
+    let url = try destination()
+    try Data("original".utf8).write(to: url)
+    let observed = try EVFileFingerprint.observe(url)
+    let stamp = try XCTUnwrap(observed.metadata)
+    if stamp.st_ctimespec.tv_nsec != 0 && stamp.st_mtimespec.tv_nsec != 0 {
+      XCTAssertTrue(observed.stillCurrent(at: url))
+    }
+    let modified = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]
+    try Data("modified".utf8).write(to: url)
+    try FileManager.default.setAttributes([.modificationDate: try XCTUnwrap(modified)], ofItemAtPath: url.path)
+    XCTAssertFalse(observed.stillCurrent(at: url))
+    let next = try EVFileFingerprint.observe(url)
+    try Data("modified".utf8).write(to: url, options: .atomic)
+    XCTAssertFalse(next.stillCurrent(at: url))
+  }
 }

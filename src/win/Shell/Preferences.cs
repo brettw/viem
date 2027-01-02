@@ -188,7 +188,9 @@ internal sealed partial class Preferences
         if (notify && settingsChanged) Changed?.Invoke();
         else if (notify && recentChanged) RecentChanged?.Invoke();
     }
-    public static void AtomicWrite(string path, byte[] contents)
+    public static void AtomicWrite(string path, byte[] contents) => TryAtomicWrite(path, contents, null);
+
+    internal static bool TryAtomicWrite(string path, byte[] contents, Func<bool>? canCommit)
     {
         path = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -196,8 +198,11 @@ internal sealed partial class Preferences
         try
         {
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { output.Write(contents); output.Flush(true); }
-            if (File.Exists(path)) File.Replace(temporary, path, null);
+            bool replacing = File.Exists(path);
+            if (canCommit != null && !canCommit()) return false;
+            if (replacing) File.Replace(temporary, path, null);
             else File.Move(temporary, path);
+            return true;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
