@@ -353,6 +353,11 @@ fn table_images_resize_without_reusing_stale_intrinsic_widths() {
         (fitted.advance, fitted.typographic_bounds.height),
         (180. - insets, (180. - insets) / 2.)
     );
+    let mut fresh = ViewLayout::new(180., 500.);
+    LayoutEngine::new(Images::new())
+        .relayout(&document, &mut fresh)
+        .unwrap();
+    assert_eq!(snapshot.table_cells(), fresh.snapshot().unwrap().table_cells());
     view.resize(700., 500.);
     engine.relayout(&document, &mut view).unwrap();
     let snapshot = view.snapshot().unwrap();

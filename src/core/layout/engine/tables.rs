@@ -208,10 +208,22 @@ impl TableLayoutContext {
     }
 }
 
+enum WidthScope<'a> {
+    Table(&'a MarkdownTable),
+    Cell(&'a Range<usize>),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct WidthKey {
-    document: DocumentId,
     revision: Revision,
+    inputs: WidthInputs,
+}
+
+// A pipe table can carry measurements across revisions after checking the
+// changed cells. All other dependencies must match even in that case.
+#[derive(Clone, Debug, PartialEq)]
+struct WidthInputs {
+    document: DocumentId,
     table: u64,
     metrics: MetricsGeneration,
     environment: MeasurementEnvironmentId,
@@ -220,6 +232,44 @@ struct WidthKey {
     override_style: Option<ResolvedTextStyle>,
     image_max_width: u32,
 }
+
+impl WidthKey {
+    fn new(
+        provider: &impl TextMeasurementProvider,
+        context: &TableLayoutContext,
+        document: DocumentId,
+        revision: Revision,
+        view: &LayoutJobViewConfiguration,
+        scope: WidthScope<'_>,
+    ) -> Self {
+        // Long-cell progress is indexed separately by its exact cell range.
+        let (table, range) = match scope {
+            WidthScope::Table(table) => (table.id, &table.range),
+            WidthScope::Cell(range) => (0, range),
+        };
+        let projection = &context.projection;
+        Self {
+            revision,
+            inputs: WidthInputs {
+                document,
+                table,
+                image_max_width: if projection.has_inline_images_in_region(range) {
+                    view.width.to_bits()
+                } else {
+                    0
+                },
+                metrics: provider.metrics_generation(),
+                environment: provider.measurement_environment_id(),
+                scale: view.scale,
+                style_revision: projection.style_sheet().revision,
+                override_style: view
+                    .default_style_is_override
+                    .then(|| view.default_style.clone()),
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Widths {
     key: WidthKey,
@@ -366,6 +416,44 @@ impl MeasuredCells {
     }
 }
 impl Widths {
+    fn matches_inputs(&self, key: &WidthKey, table: &MarkdownTable) -> bool {
+        self.key.inputs == key.inputs
+            && self.total == table.rows.len() * table.columns.len()
+            && self.widths.len() == table.columns.len()
+    }
+
+    fn adopt(&mut self, key: WidthKey, context: &TableLayoutContext, table: &MarkdownTable) {
+        self.key = key;
+        self.projection = Arc::clone(&context.projection);
+        self.source_range_start = table.range.start;
+        self.discovery_layout = None;
+    }
+
+    // An insertion at either edge can change a cell's contribution.
+    fn invalidate_cells(&mut self, range: &Range<usize>) {
+        let projection = Arc::clone(&self.projection);
+        let Some(table) = projection.table_at(self.source_range_start) else {
+            return;
+        };
+        let first = table
+            .rows
+            .partition_point(|row| row.range.end < range.start);
+        for (row_index, row) in table
+            .rows
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take_while(|(_, row)| row.range.start <= range.end)
+        {
+            for (column, cell) in row.cells.iter().enumerate() {
+                if cell.range.start <= range.end && range.start <= cell.range.end {
+                    self.remove(row_index, column);
+                    self.dirty.push_back((row_index, column));
+                }
+            }
+        }
+    }
+
     fn record_height(&mut self, row: usize, column: usize, height: f32, complete: bool) {
         let index = self.row_heights.iter().position(|entry| entry.row == row);
         let mut entry = index
@@ -490,55 +578,33 @@ impl TableMeasurementCache {
         self.html.clear();
         // Each entry owns an exact projection. Obsolete entries cannot be
         // compared to this transaction's coordinates and are disposable.
-        self.entries.retain(|entry| {
-            entry.key.revision == *old_revision
-                && entry
-                    .projection
-                    .table_at(entry.source_range_start)
-                    .is_some_and(|table| table.id == entry.key.table)
-        });
-        for entry in &mut self.entries {
-            let Some(table) = entry.projection.table_at(entry.source_range_start) else {
-                continue;
-            };
-            if old_hull.end < table.range.start || table.range.end < old_hull.start {
-                continue;
+        self.entries.retain_mut(|entry| {
+            if entry.key.revision != *old_revision {
+                return false;
             }
-            if entry.aggregate_only {
+            let Some(table) = entry.projection.table_at(entry.source_range_start) else {
+                return false;
+            };
+            if table.id != entry.key.inputs.table {
+                return false;
+            }
+            if old_hull.end < table.range.start || table.range.end < old_hull.start {
+                return true;
+            }
+            let widths = Arc::make_mut(entry);
+            if widths.aggregate_only {
                 // An aggregate has intentionally discarded cell identities.
                 // Reset its finite discovery rather than retaining a stale max.
-                let widths = Arc::make_mut(entry);
                 widths.measured = MeasuredCells::default();
                 widths.next = 0;
                 widths.widths.fill(0.);
                 widths.tracks.fill(Track::default());
                 widths.row_heights.clear();
-                continue;
+            } else {
+                widths.invalidate_cells(old_hull);
             }
-            let mut changed = Vec::new();
-            let first = table
-                .rows
-                .partition_point(|row| row.range.end < old_hull.start);
-            for (row, value) in table
-                .rows
-                .iter()
-                .enumerate()
-                .skip(first)
-                .take_while(|(_, row)| row.range.start <= old_hull.end)
-            {
-                for (column, cell) in value.cells.iter().enumerate() {
-                    if cell.range.start <= old_hull.end && old_hull.start <= cell.range.end {
-                        changed.push((row, column));
-                    }
-                }
-            }
-
-            let widths = Arc::make_mut(entry);
-            for (row, column) in changed {
-                widths.remove(row, column);
-                widths.dirty.push_back((row, column));
-            }
-        }
+            true
+        });
     }
     pub(super) fn clear(&mut self) {
         self.entries.clear();
@@ -870,36 +936,26 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         {
             return false;
         }
-        let key = WidthKey {
-            document: document_id,
+        let key = WidthKey::new(
+            &self.provider,
+            context,
+            document_id,
             revision,
-            table: table.id,
-            image_max_width: if context.projection.has_inline_images_in_region(&table.range) {
-                view.width.to_bits()
-            } else {
-                0
-            },
-            metrics: self.provider.metrics_generation(),
-            environment: self.provider.measurement_environment_id(),
-            scale: view.scale,
-            style_revision: context.projection.style_sheet().revision,
-            override_style: view
-                .default_style_is_override
-                .then(|| view.default_style.clone()),
-        };
-        let Some(index) = self.table_cache.entries.iter().position(|entry| {
-            let mut previous = entry.key.clone();
-            previous.revision = revision;
-            previous == key
-        }) else {
+            view,
+            WidthScope::Table(table),
+        );
+        let Some(index) = self
+            .table_cache
+            .entries
+            .iter()
+            .position(|entry| entry.matches_inputs(&key, table))
+        else {
             return false;
         };
+        // Positioned rows require a complete grid. Discovery can resume from
+        // partial measurements, but those widths cannot justify a cache hit.
         let entry = &self.table_cache.entries[index];
-        if entry.aggregate_only
-            || entry.measured.count != entry.total
-            || entry.total != table.rows.len() * column_count
-            || entry.widths.len() != column_count
-        {
+        if entry.aggregate_only || entry.measured.count != entry.total {
             return false;
         }
         if entry.key.revision != revision {
@@ -918,11 +974,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     return false;
                 }
             }
-            let adopted = Arc::make_mut(&mut self.table_cache.entries[index]);
-            adopted.key = key;
-            adopted.projection = Arc::clone(&context.projection);
-            adopted.source_range_start = table.range.start;
-            adopted.discovery_layout = None;
+            Arc::make_mut(&mut self.table_cache.entries[index]).adopt(key, context, table);
         }
         let entry = &self.table_cache.entries[index];
         let mut materialized = vec![false; column_count];
@@ -1071,31 +1123,18 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let table_edges = boxes.container_edges();
         let table_left = table_edges.left;
         let table_right = table_edges.right;
-        let key = WidthKey {
-            document: document_id,
+        let key = WidthKey::new(
+            &self.provider,
+            context,
+            document_id,
             revision,
-            table: table.id,
-            image_max_width: if context.projection.has_inline_images_in_region(&table.range) {
-                view.width.to_bits()
-            } else {
-                0
-            },
-            metrics: self.provider.metrics_generation(),
-            environment: self.provider.measurement_environment_id(),
-            scale: view.scale,
-            style_revision: context.projection.style_sheet().revision,
-            override_style: view
-                .default_style_is_override
-                .then(|| view.default_style.clone()),
-        };
+            view,
+            WidthScope::Table(table),
+        );
         let compatible = |entry: &Widths| {
-            let mut previous = entry.key.clone();
-            previous.revision = revision;
-            previous == key
+            entry.matches_inputs(&key, table)
                 && ((!entry.aggregate_only && context.nested.is_none())
                     || entry.key.revision == revision)
-                && entry.total == row_count * column_count
-                && entry.widths.len() == column_count
         };
         let mut widths = self
             .table_cache
@@ -1127,35 +1166,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .text_tree()
                 .changed_extent(context.projection.text_tree())
             {
-                if let Some(previous) = widths.projection.table_at(widths.source_range_start) {
-                    let mut changed = Vec::new();
-                    let first = previous
-                        .rows
-                        .partition_point(|row| row.range.end < old.start);
-                    for (row_index, row) in previous
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .skip(first)
-                        .take_while(|(_, row)| row.range.start <= old.end)
-                    {
-                        for (column, cell) in row.cells.iter().enumerate() {
-                            if cell.range.start <= old.end && old.start <= cell.range.end {
-                                changed.push((row_index, column));
-                            }
-                        }
-                    }
-
-                    for (row, column) in changed {
-                        widths.remove(row, column);
-                        widths.dirty.push_back((row, column));
-                    }
-                }
+                widths.invalidate_cells(&old);
             }
-            widths.key = key;
-            widths.projection = Arc::clone(&context.projection);
-            widths.source_range_start = table.range.start;
-            widths.discovery_layout = None;
+            widths.adopt(key, context, table);
         }
         let height_index = widths
             .row_heights

@@ -292,23 +292,14 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 context, range, document, revision, view, control, None, None,
             );
         }
-        let key = WidthKey {
+        let key = WidthKey::new(
+            &self.provider,
+            context,
             document,
             revision,
-            table: 0,
-            image_max_width: if context.projection.has_inline_images_in_region(&range) {
-                view.width.to_bits()
-            } else {
-                0
-            },
-            metrics: self.provider.metrics_generation(),
-            environment: self.provider.measurement_environment_id(),
-            scale: view.scale,
-            style_revision: context.projection.style_sheet().revision,
-            override_style: view
-                .default_style_is_override
-                .then(|| view.default_style.clone()),
-        };
+            view,
+            WidthScope::Cell(&range),
+        );
         let mut progress = self
             .table_cache
             .progress

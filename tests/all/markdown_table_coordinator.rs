@@ -311,6 +311,85 @@ fn stale_rectangle_style_does_not_mutate_after_another_view_edits() {
 }
 
 #[test]
+fn widening_one_cell_repositions_previously_measured_rows() {
+    let (mut core, view) = editor(SOURCE);
+    let geometry = |core: &Editor, view| {
+        let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+        assert!(!snapshot.has_provisional_table_widths());
+        snapshot
+            .table_cells()
+            .iter()
+            .map(|cell| (cell.row, cell.column, cell.rect))
+            .collect::<Vec<_>>()
+    };
+    let original = geometry(&core, view);
+    let at = core.document().projection().tables()[0].rows[1].cells[0]
+        .range
+        .start;
+    core.handle(
+        view,
+        CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: at,
+            affinity: viem_core::document::BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
+    core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i'))))
+        .unwrap();
+    core.handle(
+        view,
+        CoreEvent::Input(InputEvent::text("considerably wider ")),
+    )
+    .unwrap();
+
+    let wider = geometry(&core, view);
+    let header = |cells: &[(usize, usize, viem_core::layout::LayoutRect)]| {
+        cells
+            .iter()
+            .find(|(row, column, _)| (*row, *column) == (0, 0))
+            .unwrap()
+            .2
+    };
+    assert!(header(&wider).width > header(&original).width);
+    let (fresh, fresh_view) = editor(&SOURCE.replace("| x", "| considerably wider x"));
+    assert_eq!(wider, geometry(&fresh, fresh_view));
+}
+
+#[test]
+fn late_width_measurements_cannot_undo_a_newer_cell_edit() {
+    use viem_core::layout::{compute_layout_job, LayoutEngine, LayoutExecutionContext};
+
+    // More cells than one foreground pass can discover.
+    let source = format!("| A | B |\n| - | - |\n{}", "| row | value |\n".repeat(180));
+    let mut core = Core::new(
+        Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap(),
+    );
+    let view = core.add_view(MockTextMeasurementProvider::new(), 400., 100.);
+    let request = core
+        .prepare_view_table_refinement(view)
+        .unwrap()
+        .expect("provisional widths");
+    let mut worker = LayoutEngine::new(MockTextMeasurementProvider::new());
+    let old = compute_layout_job(&mut worker, &request, LayoutExecutionContext::WorkerPool).unwrap();
+    let before = core.layout(view).unwrap().snapshot().unwrap().table_cells()[0].rect.width;
+    core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i'))))
+        .unwrap();
+    core.handle(view, CoreEvent::Input(InputEvent::text("new maximum ")))
+        .unwrap();
+    let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+    assert!(snapshot.table_cells()[0].rect.width > before);
+    let rows = snapshot.rows.clone();
+    let revision = snapshot.revision;
+    assert!(!core.install_view_table_refinement(view, old).unwrap());
+    let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+    assert_eq!(snapshot.revision, revision);
+    assert!(std::sync::Arc::ptr_eq(&snapshot.rows, &rows));
+    assert!(core.document().owned_text().starts_with("new maximum A"));
+}
+
+#[test]
 fn obsolete_table_width_workers_cannot_replace_current_geometry() {
     use viem_core::layout::{compute_layout_job, LayoutEngine, LayoutExecutionContext};
     for format in [Format::Markdown] {

@@ -268,23 +268,14 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let cols = table.columns.len();
         let rows = table.rows.len();
         let total = cols * rows;
-        let key = WidthKey {
+        let key = WidthKey::new(
+            &self.provider,
+            context,
             document,
             revision,
-            table: table.id,
-            image_max_width: if context.projection.has_inline_images_in_region(&table.range) {
-                view.width.to_bits()
-            } else {
-                0
-            },
-            metrics: self.provider.metrics_generation(),
-            environment: self.provider.measurement_environment_id(),
-            scale: view.scale,
-            style_revision: context.projection.style_sheet().revision,
-            override_style: view
-                .default_style_is_override
-                .then(|| view.default_style.clone()),
-        };
+            view,
+            WidthScope::Table(table),
+        );
         let mut grid = self
             .table_cache
             .html
