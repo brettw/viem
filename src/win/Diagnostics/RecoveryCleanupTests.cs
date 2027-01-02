@@ -9,10 +9,18 @@ using static Viem.Windows.Interop.Native;
 
 namespace Viem.Windows.Diagnostics;
 
-internal static class RecoveryCleanupTests
+internal static class FileLinkFixture
 {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern bool CreateHardLinkW(string link, string existing, nint security);
+    internal static void HardLink(string link, string existing)
+    {
+        if (!CreateHardLinkW(link, existing, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+}
+
+internal static class RecoveryCleanupTests
+{
     internal static async Task Run(CanvasDevice device, DispatcherQueue dispatcher, string profile, Action<bool, string> check)
     {
         var fixture = new RecoveryFixture(device, dispatcher, profile, check);
@@ -304,7 +312,7 @@ internal static class RecoveryCleanupTests
             string linkedSlot = WriteRecord(linkedPath, StaleRecord(linkedPath));
             var beforeLink = DocumentRecovery.Candidates(linkedPath, profile).Single();
             string otherLink = linkedSlot + ".other";
-            if (!CreateHardLinkW(otherLink, linkedSlot, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            FileLinkFixture.HardLink(otherLink, linkedSlot);
             var linkedCandidate = DocumentRecovery.Candidates(linkedPath, profile).Single();
             check(linkedCandidate.Snapshot != null && !linkedCandidate.CanDelete && Rejects(linkedCandidate)
                 && Rejects(beforeLink) && File.Exists(linkedSlot) && File.Exists(otherLink),

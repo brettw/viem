@@ -1,4 +1,5 @@
 #if DEBUG
+using Microsoft.UI.Xaml.Input;
 using Viem.Windows.Shell;
 using Viem.Windows.Input;
 using Windows.System;
@@ -16,10 +17,16 @@ internal static class TablePickerTests
             if (!condition) throw new InvalidOperationException(message);
             FrontendSmokeTests.UiChecks.Add(message);
         }
-        var picker = new TablePicker(new TableInsertButton(), () => { });
+        var picker = new TablePicker(new TableInsertButton(), pane.FocusEditor);
         bool? acceptedHeader = null;
-        picker.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
+        async Task Open(TablePicker target)
+        {
+            target.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
+            Check(await SelfTestRunner.Until(() => FocusManager.GetFocusedElement(pane.XamlRoot) is TablePickerGrid),
+                $"opening the table picker puts keyboard focus on its dimensions (open={target.IsOpen}, focused={FocusManager.GetFocusedElement(pane.XamlRoot)?.GetType().Name})");
+        }
         try {
+            await Open(picker);
             Check(!picker.AutoscrollScheduledForTesting, "an open keyboard table picker has no idle timer");
             Check(await SelfTestRunner.Until(() => !pane.CaretBlinkScheduledForTesting),
                 "editor caret blinking stops while the table picker owns keyboard focus");
@@ -34,14 +41,14 @@ internal static class TablePickerTests
                 "toggling Header keeps the chosen dimensions without accepting the popup");
             await InputRoutingTests.Key(VirtualKey.Escape);
             Check(!picker.IsOpen && acceptedHeader == null, "Escape at Header closes without inserting");
-            var other = new TablePicker(new TableInsertButton(), () => { });
-            other.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
+            var other = new TablePicker(new TableInsertButton(), pane.FocusEditor);
             try {
+                await Open(other);
                 Check(other.HeaderForTesting.IsChecked == false, "a different picker remembers Header after cancellation");
                 await InputRoutingTests.Key(VirtualKey.Enter);
                 Check(!other.IsOpen && acceptedHeader == false, "a headerless insertion reports the checkbox value");
             } finally { other.Close(); }
-            picker.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
+            await Open(picker);
             await InputRoutingTests.Key(VirtualKey.Tab, shift: true);
             await InputRoutingTests.Key(VirtualKey.Space);
             Check(picker.HeaderForTesting.IsChecked == true, "Shift-Tab reaches Header on reopening");

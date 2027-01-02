@@ -70,7 +70,6 @@ internal sealed partial class EditorWindow
             new("Chrome", () => ChromeStyleTests.Run(this, preferences)),
             new("CloseReview", () => DocumentCloseReviewTests.Run(preferences)),
             new("FileChangeMonitor", () => FileChangeMonitorTests.Run(profile)),
-            new("ExternalFileChange", () => ExternalFileChangeTests.Run(preferences)),
             new("BlockingEdit", () => BlockingEditTests.Run(preferences)),
             new("DirectoryOpen", () => DirectoryOpenTests.Run(preferences)),
             new("HomePath", () => HomePathTests.Run(preferences)),
@@ -87,6 +86,8 @@ internal sealed partial class EditorWindow
                 if (pane.LastError != null) throw pane.LastError;
                 FrontendSmokeTests.UiChecks.Add("native editor draws without presentation errors");
             }, Setup: true),
+            // :wall needs a clean host buffer after the untitled input fixture closes.
+            new("ExternalFileChange", () => ExternalFileChangeTests.Run(preferences)),
             new("Presentation", () => PresentationTests.Run(pane, Menu, preferences, this)),
             PaneLayoutTests.Group(preferences),
             new("SplitInput", async () => {

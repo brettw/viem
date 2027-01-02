@@ -593,7 +593,9 @@ internal static class ImageInteractionTests
                 await window.ClosePane(coldPane, force: true);
             }
 
-            view.Command("gg");
+            // The image can be taller than the pane. Put its top in view
+            // independently of where a caret motion reveals the first row.
+            view.Scroll(0, 0);
             pane.Refresh();
             for (int i = 0; i < 200 && (view.Provider.ImageState("large.bmp") != InlineImageState.Ready || pane.PendingImageLoads != 0); i++) await Task.Delay(25);
             using var surface = new Microsoft.Graphics.Canvas.CanvasRenderTarget(pane.Canvas.Device, (float)pane.Canvas.ActualWidth, (float)pane.Canvas.ActualHeight, pane.Canvas.Dpi);

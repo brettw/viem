@@ -212,6 +212,25 @@ internal static unsafe class FontVariations
             return result;
         } finally { if (collection != 0) Marshal.Release(collection); if (factory != 0) Marshal.Release(factory); }
     });
+    // Use the local collection already used for layout. Win2D's GetSystemFontSet
+    // rebuilds it face by face, which can crash DirectWrite on Windows 10 when
+    // the system index still references a removed application font.
+    internal static CanvasFontSet SystemFontSet()
+    {
+        var collection = wwsSystemCollection.Value;
+        Guid id = new("53585141-D9F8-4095-8321-D73CF6BD116C"); // IDWriteFontCollection1
+        nint collection1 = 0, set = 0;
+        try {
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(collection.Pointer, in id, out collection1));
+            // IDWriteFontCollection1::GetFontSet
+            Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, nint*, int>)(*(nint**)collection1)[7])(collection1, &set));
+            return CanvasResource.Wrap<CanvasFontSet>(set);
+        } finally {
+            if (set != 0) Marshal.Release(set);
+            if (collection1 != 0) Marshal.Release(collection1);
+            GC.KeepAlive(collection);
+        }
+    }
     internal static nint NativeLayout(CanvasTextLayout layout) =>
         NativeResource(layout, new("53737037-6D14-410B-9BFE-0B182BB70961")); // IDWriteTextLayout
     /// Select a WWS family for a layout range through retained collections.

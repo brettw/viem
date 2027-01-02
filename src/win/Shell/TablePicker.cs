@@ -127,6 +127,9 @@ internal sealed class TablePicker
         AutomationProperties.SetLiveSetting(grid, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         timer = button.DispatcherQueue.CreateTimer(); timer.Interval = TimeSpan.FromMilliseconds(50); timer.IsRepeating = false;
         timer.Tick += (_, _) => Autoscroll();
+        // The dimensions are inside a ScrollViewer. Before layout WinUI can
+        // redirect focus to the first focusable child (the Header checkbox).
+        grid.Loaded += (_, _) => { if (popup.IsOpen) grid.Focus(FocusState.Programmatic); };
         popup.Closed += (_, _) => { timer.Stop(); ReleaseCapture(); accept = null; State = new(); restoreFocus(); Closed?.Invoke(); };
     }
     internal void Open(PointerRoutedEventArgs? e, Action<uint, uint, bool> accept, FrameworkElement? anchor = null)
@@ -145,7 +148,7 @@ internal sealed class TablePicker
         popup.HorizontalOffset = at.X; popup.VerticalOffset = at.Y;
         availableWidth = Math.Max(100, size.Width - at.X - 4); availableHeight = Math.Max(100, size.Height - at.Y - 4);
         toolbarPress = e != null; dragging = false;
-        Update(); popup.IsOpen = true; grid.Focus(FocusState.Programmatic);
+        Update(); popup.IsOpen = true;
         if (e != null) {
             press = e.GetCurrentPoint(button.XamlRoot.Content).Position;
             if (!Capture(button, e)) { Close(); return; }
@@ -173,7 +176,7 @@ internal sealed class TablePicker
         new Rect(0, 0, header.ActualWidth, header.ActualHeight).Contains(e.GetCurrentPoint(header).Position);
     private void Track(object sender, PointerRoutedEventArgs e)
     {
-        if (!popup.IsOpen || sender == button && captured != button) return;
+        if (!popup.IsOpen || ReferenceEquals(sender, button) && captured != button) return;
         if (OverHeader(e)) { timer.Stop(); return; }
         if (toolbarPress && !dragging) {
             var p = e.GetCurrentPoint(button.XamlRoot.Content).Position;

@@ -23,7 +23,7 @@ internal static class FontCatalog
     // Fonts collection to resolve a family or populate the font picker.
     private static readonly Lazy<Task<CanvasFontSet>> systemFonts = new(() => Task.Run(() => {
         using var startup = Diagnostics.StartupPerformance.Measure("fonts.systemIndex");
-        return CanvasFontSet.GetSystemFontSet();
+        return FontVariations.SystemFontSet();
     }));
     internal static void PrepareFonts() { _ = systemFonts.Value; _ = bundledFonts.Value; }
     private static CanvasFontSet SystemFonts => systemFonts.Value.GetAwaiter().GetResult();
@@ -164,8 +164,22 @@ internal static class FontCatalog
     {
         if (availableFamilies.TryGetValue(name, out bool known)) return known;
         var property = Property(CanvasFontPropertyIdentifier.FamilyName, name);
-        return availableFamilies[name] = SystemFonts.CountFontsMatchingProperty(property) > 0
-            || BundledFonts.Families.Contains(name);
+        if (BundledFonts.Families.Contains(name)) return availableFamilies[name] = true;
+        // A removed application's fonts can still match by name in DirectWrite.
+        // Check only the requested family before choosing it as a fallback.
+        using var matching = SystemFonts.GetMatchingFonts([property]);
+        var fonts = matching.Fonts;
+        try { return availableFamilies[name] = fonts.Any(IsUsable); }
+        finally { foreach (var font in fonts) font.Dispose(); }
+    }
+    private static bool IsUsable(CanvasFontFace font)
+    {
+        try { return font.Simulations == CanvasFontSimulations.None; }
+        catch (System.Runtime.InteropServices.COMException error)
+        {
+            System.Diagnostics.Debug.WriteLine($"Unavailable font face: {error.Message}");
+            return false;
+        }
     }
     private static FontFace[] Discover(CanvasFontPropertyIdentifier property, string value)
     {
@@ -187,7 +201,7 @@ internal static class FontCatalog
             {
                 using (font)
                 {
-                    if (font.Simulations != CanvasFontSimulations.None) continue;
+                    if (!IsUsable(font)) continue;
                     // Accepted designs and native bundled files already cover
                     // this filtered family's slant; do not expand their named
                     // instances into duplicate face descriptions.

@@ -33,15 +33,18 @@ internal sealed record SaveDestination(string Path, string Target, string? Origi
         File.Exists(path) ? File.ResolveLinkTarget(path, true)?.FullName ?? path : path;
 
     internal bool TryWrite(byte[] bytes, SaveObservation expected, string[] others) =>
-        Preferences.TryAtomicWrite(Target, bytes, () => {
-            CheckAliases(Original, Path, others);
-            bool unchanged = expected.StillCurrent(Target);
-            // Re-resolve the requested name after flushing the temporary file.
-            // Checking the old target alone misses a retargeted link.
-            if (ResolveTarget(Path) != Target)
-                throw new IOException("The save destination changed while saving.");
-            return unchanged;
-        });
+        Preferences.TryAtomicWrite(Target, bytes, () => CanCommit(expected, others));
+
+    internal bool CanCommit(SaveObservation expected, string[] others)
+    {
+        CheckAliases(Original, Path, others);
+        bool unchanged = expected.StillCurrent(Target);
+        // Re-resolve the requested name after flushing the temporary file.
+        // Checking the old target alone misses a retargeted link.
+        if (ResolveTarget(Path) != Target)
+            throw new IOException("The save destination changed while saving.");
+        return unchanged;
+    }
 }
 
 // A saved baseline requires a content comparison. For other destinations a

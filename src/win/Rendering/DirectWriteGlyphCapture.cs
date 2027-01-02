@@ -45,7 +45,6 @@ internal unsafe partial interface IDWriteTextRenderer : IDWritePixelSnapping
 internal unsafe partial class DirectWriteGlyphCapture(GlyphCapture capture) : IDWriteTextRenderer
 {
     private static readonly StrategyBasedComWrappers wrappers = new();
-    private static readonly Lazy<FactoryHandle> factory = new(CreateFactory);
     private Exception? failure;
     public int IsPixelSnappingDisabled(nint context, int* disabled) { *disabled = 1; return 0; }
     public int GetCurrentTransform(nint context, Matrix3x2* transform) { *transform = Matrix3x2.Identity; return 0; }
@@ -96,6 +95,24 @@ internal unsafe partial class DirectWriteGlyphCapture(GlyphCapture capture) : ID
             Marshal.ThrowExceptionForHR(status);
         } finally { if (native != 0) Marshal.Release(native); if (callback != 0) Marshal.Release(callback); if (unknown != 0) Marshal.Release(unknown); GC.KeepAlive(renderer); GC.KeepAlive(layout); }
     }
+    private static CanvasFontFace FontFace(nint face)
+    {
+        Guid id = new("D37D7598-09BE-4222-A236-2081341CC1F2"); // IDWriteFontFace3
+        nint face3 = 0, reference = 0;
+        try {
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(face, in id, out face3));
+            Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, nint*, int>)(*(nint**)face3)[35])(face3, &reference));
+            return CanvasResource.Wrap<CanvasFontFace>(reference);
+        } finally {
+            if (reference != 0) Marshal.Release(reference);
+            if (face3 != 0) Marshal.Release(face3);
+        }
+    }
+}
+
+internal static unsafe class CanvasResource
+{
+    private static readonly Lazy<FactoryHandle> factory = new(CreateFactory);
     [DllImport("combase.dll")] private static extern int WindowsCreateString([MarshalAs(UnmanagedType.LPWStr)] string text, uint length, out nint value);
     [DllImport("combase.dll")] private static extern int WindowsDeleteString(nint value);
     [DllImport("Microsoft.Graphics.Canvas.dll")] private static extern int DllGetActivationFactory(nint name, out nint factory);
@@ -122,23 +139,16 @@ internal unsafe partial class DirectWriteGlyphCapture(GlyphCapture capture) : ID
             if (name != 0) WindowsDeleteString(name);
         }
     }
-    private static CanvasFontFace FontFace(nint face)
+    internal static T Wrap<T>(nint resource) where T : class
     {
-        Guid id = new("D37D7598-09BE-4222-A236-2081341CC1F2"); // IDWriteFontFace3
-        nint face3 = 0, reference = 0, instance = 0;
+        var retainedFactory = factory.Value;
+        nint nativeFactory = retainedFactory.Pointer, instance = 0;
         try {
-            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(face, in id, out face3));
-            Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, nint*, int>)(*(nint**)face3)[35])(face3, &reference));
-            var retainedFactory = factory.Value;
-            nint nativeFactory = retainedFactory.Pointer;
-            Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, nint, nint, float, nint*, int>)(*(nint**)nativeFactory)[6])(nativeFactory, 0, reference, 0, &instance));
-            var result = WinRT.MarshalInspectable<CanvasFontFace>.FromAbi(instance);
-            GC.KeepAlive(retainedFactory);
-            return result;
+            Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, nint, nint, float, nint*, int>)(*(nint**)nativeFactory)[6])(nativeFactory, 0, resource, 0, &instance));
+            return WinRT.MarshalInspectable<T>.FromAbi(instance);
         } finally {
             if (instance != 0) Marshal.Release(instance);
-            if (reference != 0) Marshal.Release(reference);
-            if (face3 != 0) Marshal.Release(face3);
+            GC.KeepAlive(retainedFactory);
         }
     }
 }

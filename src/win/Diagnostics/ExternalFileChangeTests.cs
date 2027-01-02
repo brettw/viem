@@ -64,6 +64,9 @@ internal static partial class ExternalFileChangeTests
             await ExWriteDuringEdit(preferences, windows, directory);
             await PartialSave(preferences, windows, directory);
             await FailedSaveAs(preferences, windows, directory);
+            await WriteAllWindows(preferences, windows, directory);
+            await OpenWriter(preferences, windows, directory);
+            await SaveAsThroughLinks(preferences, windows, directory);
             await MissingFileBaselines(preferences, windows, directory);
             await DeletionAndRecreation(preferences, windows, directory);
             await StaleReload(preferences, windows, directory);

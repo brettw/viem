@@ -135,6 +135,108 @@ internal static partial class ExternalFileChangeTests
         await window.RequestCloseForTesting();
     }
 
+    private static async Task WriteAllWindows(Preferences preferences, List<EditorWindow> windows, string directory)
+    {
+        string one = Path.Combine(directory, "one.txt"), two = Path.Combine(directory, "two.txt");
+        File.WriteAllText(one, "First");
+        File.WriteAllText(two, "Second");
+        var first = await OpenFile(preferences, windows, one);
+        var second = await OpenFile(preferences, windows, two);
+        var a = first.ActivePane!;
+        var b = second.ActivePane!;
+        await first.SplitPane(a, a.Document).Ready;
+        Edit(a);
+        Edit(b);
+        a.View!.Ex("autocmd BufWritePre one.txt call setline(1, 'Before write')");
+        int writes = 0;
+        first.SaveCommittedForTesting = () => { writes++; Edit(a); return Task.CompletedTask; };
+        b.View!.Ex("wall");
+        await second.PendingEffectsForTesting.WaitAsync(CompletionTimeout);
+        Check(writes == 1 && File.ReadAllText(one) == "Before write" && a.Document.IsDirty
+            && first.HasSavedBaselineForTesting(a.Document, "Before write"u8.ToArray()),
+            ":wall writes a shared buffer once, including BufWritePre edits, and keeps later edits dirty");
+        Check(File.ReadAllText(two) == "Unsaved Second" && !b.Document.IsDirty,
+            ":wall also saves the dirty buffer in the other window");
+        await first.RequestCloseForTesting();
+        await second.RequestCloseForTesting();
+    }
+
+    private static async Task OpenWriter(Preferences preferences, List<EditorWindow> windows, string directory)
+    {
+        string path = Path.Combine(directory, "writer.txt");
+        File.WriteAllText(path, "Original");
+        var window = await OpenFile(preferences, windows, path);
+        var pane = window.ActivePane!;
+        Edit(pane);
+        using (var locked = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            bool failed = false;
+            try { await window.Save(pane); }
+            catch (IOException) { failed = true; }
+            Check(failed && pane.Document.IsDirty, "an exclusive writer blocks saving without clearing edits");
+        }
+        Check(File.ReadAllText(path) == "Original", "an exclusive writer leaves the original file intact");
+        using (var shared = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            Check(await window.Save(pane) && !pane.Document.IsDirty, "a shared writer allows atomic replacement");
+        Check(File.ReadAllText(path) == "Unsaved Original", "a shared writer sees its name replaced by the saved bytes");
+        await window.RequestCloseForTesting();
+    }
+
+    private static async Task SaveAsThroughLinks(Preferences preferences, List<EditorWindow> windows, string directory)
+    {
+        string path = Path.Combine(directory, "source.txt");
+        string hard = Path.Combine(directory, "hard.txt");
+        string link = Path.Combine(directory, "link.txt");
+        string other = Path.Combine(directory, "other.txt");
+        File.WriteAllText(path, "Original");
+        File.WriteAllText(other, "Other");
+        FileLinkFixture.HardLink(hard, path);
+        var window = await OpenFile(preferences, windows, path);
+        var pane = window.ActivePane!;
+        Edit(pane);
+        window.ConfirmOverwriteForTesting = _ => Task.FromResult(true);
+        Check(await window.Save(pane, saveAs: true, explicitPath: hard) && pane.Document.FilePath == hard
+            && File.ReadAllText(hard) == "Unsaved Original" && File.ReadAllText(path) == "Original"
+            && !FileIdentity.Same(path, hard), "Save As replaces a distinct hard link without changing the original");
+
+        // Creating file symlinks requires Developer Mode or the symlink privilege.
+        try { File.CreateSymbolicLink(link, hard); }
+        catch (Exception error) when (error is UnauthorizedAccessException || error.HResult == unchecked((int)0x80070522))
+        {
+            await window.RequestCloseForTesting();
+            return;
+        }
+        Edit(pane);
+        bool failed = false;
+        try { await window.Save(pane, saveAs: true, explicitPath: link); }
+        catch (IOException) { failed = true; }
+        Check(failed && pane.Document.FilePath == hard && pane.Document.IsDirty
+            && File.ReadAllText(hard) == "Unsaved Original", "Save As rejects a symlink back to the bound file");
+        File.Delete(link);
+        File.CreateSymbolicLink(link, other);
+        Check(await window.Save(pane, saveAs: true, explicitPath: link) && pane.Document.FilePath == link
+            && File.ResolveLinkTarget(link, true)?.FullName == other && File.ReadAllText(other) == pane.Document.FormattedText()
+            && File.ReadAllText(hard) == "Unsaved Original", "Save As preserves a symlink to an alternate destination");
+        await window.RequestCloseForTesting();
+
+        var destination = SaveDestination.Resolve(link, link, []);
+        var expected = SaveObservation.Read(other, requireDigest: true);
+        failed = false;
+        try
+        {
+            Preferences.TryAtomicWrite(destination.Target, "Changed"u8.ToArray(), () => {
+                File.Delete(link);
+                File.CreateSymbolicLink(link, path);
+                return destination.CanCommit(expected, []);
+            });
+        }
+        catch (IOException) { failed = true; }
+        Check(failed && File.ResolveLinkTarget(link, true)?.FullName == path
+            && expected.StillCurrent(other) && File.ReadAllText(path) == "Original"
+            && !Directory.EnumerateFiles(directory, "other.txt.viem-*.tmp").Any(),
+            "retargeting a symlink after the temporary write protects both targets and removes the temporary file");
+    }
+
     private static async Task FailedSaveAs(Preferences preferences, List<EditorWindow> windows, string directory)
     {
         string path = Path.Combine(directory, "bound.txt");
