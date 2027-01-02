@@ -1,14 +1,12 @@
 //! Portable clipboard exchange used by Vim's `+` and `*` registers.
 //!
 //! Register policy stays in the command core while platform pasteboard I/O is
-//! performed by an injected provider.  A command consumes an immutable read
-//! snapshot prepared before its coordinator turn and emits owned write
-//! requests after a successful turn; neither operation requires retaining a
-//! mutable editor borrow while provider code runs.
+//! performed by the host. Reads resolve once per command, including retries
+//! and replay. Writes are owned requests applied after successful publication.
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use super::RegisterValue;
 
@@ -905,19 +903,19 @@ fn has_linewise_clipboard_terminator(text: &str) -> bool {
 pub struct ClipboardSnapshot {
     target: ClipboardTarget,
     generation: ClipboardGeneration,
-    content: ClipboardContent,
+    content: Arc<ClipboardContent>,
 }
 
 impl ClipboardSnapshot {
     pub fn new(
         target: ClipboardTarget,
         generation: ClipboardGeneration,
-        content: ClipboardContent,
+        content: impl Into<Arc<ClipboardContent>>,
     ) -> Self {
         Self {
             target,
             generation,
-            content,
+            content: content.into(),
         }
     }
 
@@ -959,6 +957,44 @@ impl ClipboardWriteRequest {
     }
 }
 
+pub(crate) type SharedClipboardReader =
+    dyn Fn() -> Option<(ClipboardGeneration, Arc<ClipboardContent>)> + Send + Sync;
+
+/// The host keeps the reader alive only for the synchronous input call.
+/// Clones share the first result, including an unavailable clipboard.
+#[derive(Debug)]
+struct SharedRead {
+    owner: std::thread::ThreadId,
+    reader: Weak<SharedClipboardReader>,
+    captured: OnceLock<Option<[ClipboardSnapshot; 2]>>,
+}
+
+impl SharedRead {
+    fn read(&self, target: ClipboardTarget) -> Option<&ClipboardSnapshot> {
+        if self.captured.get().is_none() {
+            if std::thread::current().id() != self.owner {
+                return None;
+            }
+            let reader = self.reader.upgrade()?;
+            // Do not hold an initialization lock across a provider call.
+            let pair = reader().map(|(generation, content)| {
+                [ClipboardTarget::Clipboard, ClipboardTarget::Primary]
+                    .map(|target| ClipboardSnapshot::new(target, generation, content.clone()))
+            });
+            let _ = self.captured.set(pair);
+        }
+        self.captured.get()?.as_ref().map(|pair| &pair[target.index()])
+    }
+}
+
+impl PartialEq for SharedRead {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for SharedRead {}
+
 /// Clipboard capabilities and read snapshots supplied for one command turn.
 ///
 /// Absence is explicit.  Merely naming `+` or `*` must not fall back to a
@@ -966,7 +1002,8 @@ impl ClipboardWriteRequest {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ClipboardCommandContext {
     // Dispatch, layout retries and replay clone this context even for ordinary motions.
-    reads: [Option<Arc<ClipboardSnapshot>>; 2],
+    reads: [Option<ClipboardSnapshot>; 2],
+    shared: Option<Arc<SharedRead>>,
     writable: [bool; 2],
 }
 
@@ -977,7 +1014,16 @@ impl ClipboardCommandContext {
 
     pub fn with_read(mut self, snapshot: ClipboardSnapshot) -> Self {
         let index = snapshot.target().index();
-        self.reads[index] = Some(Arc::new(snapshot));
+        self.reads[index] = Some(snapshot);
+        self
+    }
+
+    pub(crate) fn with_shared_reader(mut self, reader: &Arc<SharedClipboardReader>) -> Self {
+        self.shared = Some(Arc::new(SharedRead {
+            owner: std::thread::current().id(),
+            reader: Arc::downgrade(reader),
+            captured: OnceLock::new(),
+        }));
         self
     }
 
@@ -987,7 +1033,9 @@ impl ClipboardCommandContext {
     }
 
     pub fn read(&self, target: ClipboardTarget) -> Option<&ClipboardSnapshot> {
-        self.reads[target.index()].as_deref()
+        self.reads[target.index()]
+            .as_ref()
+            .or_else(|| self.shared.as_ref()?.read(target))
     }
 
     pub fn can_write(&self, target: ClipboardTarget) -> bool {
@@ -1211,8 +1259,8 @@ mod tests {
         ));
         let retry = context.clone();
         assert!(std::ptr::eq(
-            context.read(target).unwrap(),
-            retry.read(target).unwrap(),
+            context.read(target).unwrap().content(),
+            retry.read(target).unwrap().content(),
         ));
     }
 

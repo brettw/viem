@@ -164,7 +164,7 @@ pub unsafe extern "C" fn viem_core_view_paste_at_pointer(
         if request.flags != 0 {
             return Err(ViemStatus::InvalidArgument);
         }
-        let clipboard = unsafe { read_command_turn_context(context, &regions)? };
+        let (clipboard, _reader) = unsafe { read_command_turn_context(context, &regions)? };
         unsafe {
             clear_outcome(out_outcome)?;
             out_effect_batch.write(0);
@@ -219,7 +219,8 @@ pub unsafe extern "C" fn viem_core_view_drop_text(
         let value = std::str::from_utf8(unsafe { input_bytes(text, length)? })
             .map_err(|_| ViemStatus::InvalidUtf8)?
             .to_owned();
-        let clipboard = unsafe { read_command_turn_context(context, &outputs)? }.with_read(
+        let (clipboard, _reader) = unsafe { read_command_turn_context(context, &outputs)? };
+        let clipboard = clipboard.with_read(
             ClipboardSnapshot::new(
                 ClipboardTarget::Clipboard,
                 ClipboardGeneration(1),

@@ -129,7 +129,7 @@ internal sealed unsafe partial class CoreView
         Apply(o => { var selection = LogicalSelection(); return viem_core_view_insert_list_paragraph(Document.Handle, Id, &selection, o); });
     }
     public uint ListCapabilities() { var selection = LogicalSelection(); uint caps = 0; Check(viem_core_view_list_indent_capabilities(Document.Handle, Id, &selection, &caps), "Read list actions"); return caps; }
-    public void SetEncoding(uint encoding) => Send((c, o, e) => { var state = State; var r = new ViemSetEncoding(); r.document_id = state.document_id; r.document_revision = state.document_revision; r.encoding = encoding; return viem_core_view_set_encoding_with_effects(Document.Handle, Id, &r, o, e); });
+    public void SetEncoding(uint encoding) => SendEffects((o, e) => { var state = State; var r = new ViemSetEncoding(); r.document_id = state.document_id; r.document_revision = state.document_revision; r.encoding = encoding; return viem_core_view_set_encoding_with_effects(Document.Handle, Id, &r, o, e); });
     public void FileFormat(uint format) => Apply(o => { var state = State; var r = new ViemSetFileFormat(); r.document_id = state.document_id; r.document_revision = state.document_revision; r.file_format = format; return viem_core_view_set_file_format(Document.Handle, Id, &r, o); });
     public ViemStyleSheetIdentity StyleIdentity()
     {

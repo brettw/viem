@@ -20,6 +20,8 @@ internal static class ClipboardSerializationTests
             + ClipboardFormats.PrivateReadDiagnosticForTesting;
         int changes = 0;
         void Changed(object? sender, object value) => changes++;
+        var first = ClipboardFormats.AttachPane();
+        var second = ClipboardFormats.AttachPane();
         ClipboardFormats.ContentChanged += Changed;
         try
         {
@@ -29,8 +31,15 @@ internal static class ClipboardSerializationTests
                 $"isolated native clipboard round-trips rich JSON strings and publishes content changes "
                     + $"(text: {copied.Text == original.Text}, fragment: {copied.Fragment == original.Fragment}, "
                     + $"length: {copied.Fragment.Length}/{original.Fragment.Length}, events: {changes}, {ClipboardFormats.PrivateReadDiagnosticForTesting})");
+            ulong handle = first.Payload(plain: false);
+            Check(await ClipboardFormats.Refresh() && second.Payload(plain: false) == handle,
+                "both panes reuse the same rich clipboard after a focus refresh");
             var pending = ClipboardFormats.Read();
+            var pendingRefresh = ClipboardFormats.Refresh();
             ClipboardFormats.Write("later", "");
+            await pendingRefresh;
+            Check(first.Text == "later" && second.PayloadForTesting == 0,
+                "a completed write invalidates every pane and supersedes in-flight refreshes");
             var retained = await pending;
             Check(retained == original,
                 "replacing the isolated clipboard preserves an in-flight native payload read (" + Details(retained) + ")");
@@ -86,7 +95,13 @@ internal static class ClipboardSerializationTests
                     "malformed binary, JSON and UTF-16 private data preserve usable plain clipboard text (" + Details(fallback) + ")");
             }
         }
-        finally { ClipboardFormats.ContentChanged -= Changed; ClipboardFormats.Write("", ""); }
+        finally
+        {
+            ClipboardFormats.ContentChanged -= Changed;
+            ClipboardFormats.DetachPane();
+            ClipboardFormats.DetachPane();
+            ClipboardFormats.Write("", "");
+        }
     }
 }
 #endif

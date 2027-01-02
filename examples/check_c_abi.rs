@@ -307,8 +307,10 @@ _Static_assert(offsetof(ViemFormattedPointInfo, grapheme_column) ==
     {formatted_point_column}, "formatted point column offset");
 _Static_assert(sizeof(ViemClipboardTurnEntry) == {clipboard_turn_entry},
     "clipboard turn entry");
-_Static_assert(offsetof(ViemClipboardTurnEntry, plain_text) ==
-    {clipboard_turn_text}, "clipboard turn text offset");
+_Static_assert(offsetof(ViemClipboardTurnEntry, payload) ==
+    {clipboard_turn_payload}, "clipboard turn payload offset");
+static ViemStatus (*clipboard_create)(ViemUtf8Slice, ViemUtf8Slice, ViemClipboardPayloadHandle *) = viem_clipboard_payload_create;
+static ViemStatus (*clipboard_release)(ViemClipboardPayloadHandle) = viem_clipboard_payload_release;
 _Static_assert(sizeof(ViemFileMarkTarget) == {file_mark_target}, "file mark target");
 static ViemStatus (*file_mark_target)(uint32_t, uint64_t, ViemFileMarkTarget *, uint8_t *, uint64_t) = viem_file_mark_target;
 static ViemStatus (*jump_file_mark)(ViemCoreHandle, ViemViewId, uint32_t, uint64_t, uint32_t, ViemCoreOutcome *) = viem_core_view_jump_file_mark;
@@ -749,7 +751,7 @@ static void typecheck(void) {{
         formatted_point = std::mem::size_of::<ViemFormattedPointInfo>(),
         formatted_point_column = std::mem::offset_of!(ViemFormattedPointInfo, grapheme_column),
         clipboard_turn_entry = std::mem::size_of::<ViemClipboardTurnEntry>(),
-        clipboard_turn_text = std::mem::offset_of!(ViemClipboardTurnEntry, plain_text),
+        clipboard_turn_payload = std::mem::offset_of!(ViemClipboardTurnEntry, payload),
         file_mark_target = std::mem::size_of::<ViemFileMarkTarget>(),
         file_mark_generation = std::mem::offset_of!(ViemFileMarkTarget, generation),
         command_turn_context = std::mem::size_of::<ViemCommandTurnContext>(),

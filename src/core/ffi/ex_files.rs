@@ -68,7 +68,7 @@ pub unsafe extern "C" fn viem_core_view_execute_command_line(
             typed_pointer_region(out_effects, 1)?,
         ];
         validate_disjoint_regions(&regions)?;
-        let clipboard = unsafe { read_command_turn_context(context, &regions)? };
+        let (clipboard, _reader) = unsafe { read_command_turn_context(context, &regions)? };
         let text = str::from_utf8(unsafe { input_bytes(input, length)? })
             .map_err(|_| ViemStatus::InvalidUtf8)?;
         unsafe {
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn viem_core_view_resume_script(
     ffi_boundary(|| {
         let regions = [typed_pointer_region(out_outcome, 1)?, typed_pointer_region(out_effects, 1)?];
         validate_disjoint_regions(&regions)?;
-        let clipboard = unsafe { read_command_turn_context(context, &regions)? };
+        let (clipboard, _reader) = unsafe { read_command_turn_context(context, &regions)? };
         unsafe { clear_outcome(out_outcome)?; out_effects.write(0); }
         if success > 1 || token == 0 { return Err(ViemStatus::InvalidArgument); }
         let reservation = reserve_effect_batch()?;

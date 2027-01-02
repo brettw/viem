@@ -25,9 +25,8 @@ internal sealed unsafe partial class CoreView : IDisposable
     public event Action<Exception>? BackgroundWorkFailed;
     private readonly DispatcherQueueTimer pendingWork;
     internal string? PendingWorkError { get; private set; }
-    public string ClipboardText { get; set; } = "";
-    public string ClipboardFragment { get; set; } = "";
-    public ulong ClipboardGeneration { get; set; } = 1;
+    internal ClipboardState Clipboard { get; }
+    private readonly bool ownsClipboard;
     public ViemDocumentState State
     {
         get { var state = new ViemDocumentState(); Check(viem_core_view_document_state(Document.Handle, Id, &state), "Read view document"); return state; }
@@ -52,9 +51,11 @@ internal sealed unsafe partial class CoreView : IDisposable
     }
     public void SetDisplay(uint display) => Apply(o => viem_core_view_set_display(Document.Handle, Id, display, o));
     public CoreView(CoreDocument document, CanvasDevice device, DispatcherQueue dispatcher, float width, float height, ViemLayoutInsets padding = default, uint display = VIEM_VIEW_DISPLAY_DEFAULT,
-        float scale = 1, bool disableCodeWrap = false)
+        float scale = 1, bool disableCodeWrap = false, ClipboardState? clipboard = null)
     {
         Document = document;
+        Clipboard = clipboard ?? new ClipboardState();
+        ownsClipboard = clipboard == null;
         pendingWork = dispatcher.CreateTimer();
         pendingWork.IsRepeating = false;
         pendingWork.Interval = TimeSpan.FromMilliseconds(40);
@@ -122,13 +123,18 @@ internal sealed unsafe partial class CoreView : IDisposable
         or VIEM_MODE_SELECT_CHARACTER or VIEM_MODE_SELECT_LINE or VIEM_MODE_SELECT_BLOCK
         or VIEM_MODE_SELECTION_CHARACTER or VIEM_MODE_SELECTION_LINE or VIEM_MODE_SELECTION_BLOCK;
     public bool HasPendingMapping { get { byte value = 0; Check(viem_core_view_has_pending_mapping(Document.Handle, Id, &value), "Read mapping"); return value != 0; } }
+    private delegate uint EffectTurn(ViemCoreOutcome* outcome, ulong* effects);
+    private HostEffects? SendEffects(EffectTurn turn, bool publish = true) =>
+        RunTurn((_, outcome, effects) => turn(outcome, effects), null, publish);
+
     private delegate uint Turn(ViemCommandTurnContext* context, ViemCoreOutcome* outcome, ulong* effects);
-    private HostEffects? Send(Turn turn, bool publish = true)
+    private HostEffects? Send(Turn turn, bool publish = true, bool plainClipboard = false)
     {
-        using var arena = new NativeArena();
+        ObjectDisposedException.ThrowIf(Id == 0, this);
         var entry = new ViemClipboardTurnEntry();
-        entry.flags = VIEM_CLIPBOARD_TURN_WRITABLE | VIEM_CLIPBOARD_TURN_HAS_READ; entry.generation = ClipboardGeneration;
-        entry.plain_text = arena.Utf8(ClipboardText); entry.fragment_json = arena.Utf8(ClipboardFragment);
+        entry.flags = VIEM_CLIPBOARD_TURN_WRITABLE | VIEM_CLIPBOARD_TURN_HAS_READ;
+        entry.generation = Clipboard.Generation;
+        entry.payload = Clipboard.Payload(plainClipboard);
         // Windows has one system clipboard rather than a separate X11-style
         // primary selection. Expose that same snapshot under both Vim names so
         // both the + and * registers remain usable without conflating their
@@ -137,9 +143,14 @@ internal sealed unsafe partial class CoreView : IDisposable
         entries[0] = entry; entries[0].target = VIEM_CLIPBOARD_TARGET_CLIPBOARD;
         entries[1] = entry; entries[1].target = VIEM_CLIPBOARD_TARGET_PRIMARY;
         var context = new ViemCommandTurnContext(); context.clipboards = entries; context.clipboard_count = 2;
+        return RunTurn(turn, &context, publish);
+    }
+
+    private HostEffects? RunTurn(Turn turn, ViemCommandTurnContext* context, bool publish)
+    {
         var outcome = new ViemCoreOutcome(); ulong batch = 0;
         uint status;
-        using (Diagnostics.InputPerformance.Measure("core.turn")) status = turn(&context, &outcome, &batch);
+        using (Diagnostics.InputPerformance.Measure("core.turn")) status = turn(context, &outcome, &batch);
         HostEffects? effects = null;
         try { if (batch != 0) effects = HostEffects.Read(batch); }
         finally { if (batch != 0) Check(viem_effect_batch_release(batch), "Release effects"); }
@@ -153,7 +164,7 @@ internal sealed unsafe partial class CoreView : IDisposable
     {
         var input = new ViemKeyInput(); input.kind = kind; input.codepoint = codepoint; input.modifiers = modifiers;
         return viem_core_view_send_key_with_host_context(Document.Handle, Id, &input, context, outcome, effects);
-    });
+    }, plainClipboard: kind == VIEM_KEY_PASTE_CLIPBOARD_MATCHING_STYLE);
     public void Text(string text) => Send((context, outcome, effects) =>
     {
         byte[] bytes = Encoding.UTF8.GetBytes(text);
@@ -182,7 +193,7 @@ internal sealed unsafe partial class CoreView : IDisposable
     }
     public void TakeStartupEffects(bool applyApplicationOptions)
     {
-        var effects = Send((c, o, e) => viem_core_view_take_startup_effects(Document.Handle, Id, o, e), publish: false);
+        var effects = SendEffects((o, e) => viem_core_view_take_startup_effects(Document.Handle, Id, o, e), publish: false);
         if (effects != null && !applyApplicationOptions) effects = effects with { Requests = effects.Requests.Where(request =>
             (request.Value.flags & VIEM_EX_FRONTEND_STARTUP_APPLICATION) == 0).ToArray() };
         string? next = enteredGui ? null : "VimEnter";
@@ -234,7 +245,7 @@ internal sealed unsafe partial class CoreView : IDisposable
         return (mask & (1UL << (int)action)) != 0;
     }
     public void NativeAction(uint action, uint origin = VIEM_SELECTION_ORIGIN_KEY, uint returnMode = 0) =>
-        Send((_, outcome, effects) => viem_core_view_native_action(Document.Handle, Id, action, origin, returnMode, outcome, effects));
+        SendEffects((outcome, effects) => viem_core_view_native_action(Document.Handle, Id, action, origin, returnMode, outcome, effects));
     public void SetSelectionOrigin(uint origin, uint returnMode = VIEM_MODE_NORMAL) => Apply(o => viem_core_view_set_selection_origin(Document.Handle, Id, origin,
         returnMode is VIEM_MODE_INSERT or VIEM_MODE_REPLACE ? returnMode : VIEM_MODE_NORMAL, o));
     public void Paste(bool plain = false)
@@ -243,18 +254,10 @@ internal sealed unsafe partial class CoreView : IDisposable
         if (presentation.mode == VIEM_MODE_COMMAND_LINE)
         {
             var prompt = Prompt();
-            EditPrompt(prompt, Math.Min(prompt.Anchor, prompt.Active), Math.Max(prompt.Anchor, prompt.Active), ClipboardText);
+            EditPrompt(prompt, Math.Min(prompt.Anchor, prompt.Active), Math.Max(prompt.Anchor, prompt.Active), Clipboard.Text);
             return;
         }
-        string rich = ClipboardFragment;
-        if (plain) ClipboardFragment = "";
-        try
-        {
-            // Markdown Preview interprets ordinary pasted text as Markdown;
-            // Paste and Match Style keeps it literal.
-            Key(plain ? VIEM_KEY_PASTE_CLIPBOARD_MATCHING_STYLE : VIEM_KEY_PASTE_CLIPBOARD);
-        }
-        finally { ClipboardFragment = rich; }
+        Key(plain ? VIEM_KEY_PASTE_CLIPBOARD_MATCHING_STYLE : VIEM_KEY_PASTE_CLIPBOARD);
     }
     internal delegate uint Operation(ViemCoreOutcome* outcome);
     internal void Apply(Operation operation, bool notify = true)
@@ -447,6 +450,7 @@ internal sealed unsafe partial class CoreView : IDisposable
     {
         if (Id == 0) return;
         startupCompletion?.TrySetCanceled();
+        if (ownsClipboard) Clipboard.Dispose();
         pendingWork.Stop();
         pendingWork.Tick -= AdvancePendingWork;
         Document.Changed -= SynchronizePendingWork;

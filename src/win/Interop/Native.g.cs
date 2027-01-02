@@ -109,8 +109,7 @@ internal unsafe struct ViemClipboardTurnEntry
     public uint @flags;
     public uint @target;
     public ulong @generation;
-    public ViemUtf8Slice @plain_text;
-    public ViemUtf8Slice @fragment_json;
+    public ulong @payload;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -118,6 +117,8 @@ internal unsafe struct ViemCommandTurnContext
 {
     public ViemClipboardTurnEntry* @clipboards;
     public ulong @clipboard_count;
+    public nint @read_shared;
+    public void* @reader_context;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -1344,7 +1345,7 @@ internal unsafe struct ViemDiffScrollbarMark
 
 internal static unsafe partial class Native
 {
-    public const uint VIEM_CORE_ABI_VERSION = 11u;
+    public const uint VIEM_CORE_ABI_VERSION = 12u;
     public const uint VIEM_TEXT_MEASUREMENT_PROVIDER_ABI_VERSION = 4u;
     public const uint VIEM_STATUS_OK = 0u;
     public const uint VIEM_STATUS_INVALID_ARGUMENT = 1u;
@@ -2129,6 +2130,10 @@ internal static unsafe partial class Native
     public static extern uint viem_core_view_use_selection_for_find(ulong @core, ulong @view, ViemVisualSelectionIdentity* @expected, ViemCoreOutcome* @out_outcome);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_reveal_selection(ulong @core, ulong @view, ViemCoreOutcome* @out_outcome);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_clipboard_payload_create(ViemUtf8Slice @plain_text, ViemUtf8Slice @fragment_json, ulong* @out_payload);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_clipboard_payload_release(ulong @payload);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_send_key_with_host_context(ulong @handle, ulong @view, ViemKeyInput* @input, ViemCommandTurnContext* @context, ViemCoreOutcome* @out_outcome, ulong* @out_effect_batch);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

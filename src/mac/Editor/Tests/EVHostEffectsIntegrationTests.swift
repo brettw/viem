@@ -9,6 +9,7 @@ import XCTest
 final class EVHostEffectsIntegrationTests: XCTestCase {
     private final class Pasteboard: EVPasteboardAccess {
         var text: String?
+        var fragment: Data?
         var generation: UInt64 = 1
         var isWritable = true
         var acceptsWrites = true
@@ -16,7 +17,16 @@ final class EVHostEffectsIntegrationTests: XCTestCase {
 
         var viemGeneration: UInt64 { generation }
         var viemIsWritable: Bool { isWritable }
-        func viemString() -> String? { text }
+        var stringReads = 0
+        var fragmentReads = 0
+        var onFragmentRead: (() -> Void)?
+        var readUnavailable = false
+        func viemString() -> String? { stringReads += 1; return readUnavailable ? nil : text }
+        func viemData(forType type: NSPasteboard.PasteboardType) -> Data? {
+            fragmentReads += 1
+            onFragmentRead?()
+            return fragment
+        }
         func viemCanReadString() -> Bool { text != nil }
         func viemClearContents() -> Int {
             text = nil
@@ -46,37 +56,119 @@ final class EVHostEffectsIntegrationTests: XCTestCase {
     }
 
     private final class CommandTurnHost: EVCommandTurnHost {
-        var snapshots: [EVClipboardTurnSnapshot] = []
+        let pasteboard = Pasteboard()
+        var plainOnly = false
         var batches: [EVHostEffectBatch] = []
 
-        func clipboardSnapshotsForCommandTurn() -> [EVClipboardTurnSnapshot] { snapshots }
+        func clipboardForCommandTurn() -> EVClipboardTurn { EVClipboardTurn(pasteboard, plainOnly: plainOnly) }
         func applyHostEffectBatch(_ batch: EVHostEffectBatch) throws { batches.append(batch) }
     }
 
-    func testClipboardAndPrimarySnapshotsStayDistinctWhileSharingNativeStorage() throws {
-        let (_, surface, _) = try makeSurface("abc")
+    func testClipboardAndPrimaryRegistersShareOneReadPerTurn() throws {
+        let (_, surface, session) = try makeSurface("abc")
         let pasteboard = Pasteboard()
         pasteboard.text = "shared"
-        pasteboard.generation = 73
         surface.pasteboard = pasteboard
+        try sendKeys("lh", through: session)
+        XCTAssertEqual(pasteboard.stringReads, 0)
+        XCTAssertEqual(pasteboard.fragmentReads, 0)
+        try sendEx("registers", through: session)
+        let output = try commandOutput(from: surface)
+        for name in ["\"+", "\"*"] {
+            XCTAssertTrue(output.split(separator: "\n").contains { $0.contains(name) && $0.contains("shared") })
+        }
+        XCTAssertEqual(pasteboard.stringReads, 1)
+        XCTAssertEqual(pasteboard.fragmentReads, 1)
+    }
 
-        let snapshots = surface.clipboardSnapshotsForCommandTurn()
+    func testClipboardMotionsInAlternatingModesNeverCaptureData() throws {
+        let (_, surface, session) = try makeSurface("abc")
+        let host = CommandTurnHost()
+        host.pasteboard.text = "data"
+        session.commandTurnHost = host
+        for plain in [true, false, true, false] {
+            host.plainOnly = plain
+            try sendKeys("lh", through: session)
+        }
+        XCTAssertEqual(host.pasteboard.stringReads, 0)
+        XCTAssertEqual(host.pasteboard.fragmentReads, 0)
+        host.plainOnly = true
+        try sendKeys("\"*p", through: session)
+        XCTAssertEqual(host.pasteboard.stringReads, 1)
+        XCTAssertEqual(host.pasteboard.fragmentReads, 0)
+        surface.refreshPresentation()
+        XCTAssertEqual(surface.formattedText, "adatabc")
+    }
 
-        XCTAssertEqual(snapshots.count, 2)
-        XCTAssertEqual(snapshots.map(\.target), [
-            UInt32(VIEM_CLIPBOARD_TARGET_CLIPBOARD),
-            UInt32(VIEM_CLIPBOARD_TARGET_PRIMARY),
-        ])
-        XCTAssertEqual(snapshots.map(\.plainText), ["shared", "shared"])
-        XCTAssertEqual(snapshots.map(\.generation), [73, 73])
-        XCTAssertTrue(snapshots.allSatisfy(\.isWritable))
+    func testPasteAfterClearAndWriteObjectsAtSameChangeCount() throws {
+        let (_, surface, session) = try makeSurface("abc")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        surface.pasteboard = EVAppKitPasteboardAccess(board)
+        board.clearContents()
+        try sendEx("registers", through: session)
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("ready", forType: .string))
+        XCTAssertTrue(board.writeObjects([item]))
+        surface.editorView.pasteIntoDocument(nil)
+        surface.refreshPresentation()
+        XCTAssertEqual(surface.formattedText, "readyabc")
+    }
 
-        pasteboard.text = nil
-        XCTAssertEqual(
-            surface.clipboardSnapshotsForCommandTurn().map(\.generation),
-            [0, 0],
-            "a target without HAS_READ must not leak a nonzero generation"
-        )
+    func testClipboardPutReadsReplacementTextFromSamePasteboardOwner() throws {
+        let (_, surface, session) = try makeSurface("abc")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        surface.pasteboard = EVAppKitPasteboardAccess(board)
+        board.clearContents()
+        XCTAssertTrue(board.setString("old", forType: .string))
+        try sendEx("registers", through: session)
+        XCTAssertTrue(board.setString("new", forType: .string))
+        try sendKeys("\"+p", through: session)
+        surface.refreshPresentation()
+        XCTAssertEqual(surface.formattedText, "anewbc")
+    }
+
+    func testClipboardRetriesTemporarilyUnavailableTextAtTheSameGeneration() throws {
+        let (_, surface, session) = try makeSurface("abc")
+        let pasteboard = Pasteboard()
+        surface.pasteboard = pasteboard
+        pasteboard.text = "available"
+        pasteboard.readUnavailable = true
+        try sendEx("registers", through: session)
+        pasteboard.readUnavailable = false
+        try sendKeys("\"*p", through: session)
+        surface.refreshPresentation()
+        XCTAssertEqual(surface.formattedText, "aavailablebc")
+    }
+
+    func testClipboardPasteUsesRichDataThatBecameAvailableWithoutAnOwnerChange() throws {
+        let donor = EVCoreDocumentBackend()
+        try donor.readUntitled(source: Data("**bold**".utf8), typeName: EVDocument.markdownType)
+        let (backend, surface, session) = try makeSurface("", type: EVDocument.markdownType)
+        let pasteboard = Pasteboard()
+        pasteboard.text = "bold"
+        surface.pasteboard = pasteboard
+        try sendEx("registers", through: session)
+        XCTAssertEqual(pasteboard.fragmentReads, 1)
+        pasteboard.fragment = try donor.clipboardFragmentJSON(in: 0..<4, snapshot: donor.formattedSnapshot())
+        surface.editorView.pasteIntoDocument(nil)
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data("**bold**".utf8))
+    }
+
+    func testClipboardCaptureDoesNotMixGenerationsDuringARead() throws {
+        let (_, surface, session) = try makeSurface("abc")
+        let pasteboard = Pasteboard()
+        pasteboard.text = "old"
+        surface.pasteboard = pasteboard
+        pasteboard.onFragmentRead = { [weak pasteboard] in
+            pasteboard?.onFragmentRead = nil
+            _ = pasteboard?.viemSetString("new")
+        }
+        try sendKeys("\"+p", through: session)
+        surface.refreshPresentation()
+        XCTAssertEqual(surface.formattedText, "anewbc")
+        XCTAssertEqual(pasteboard.stringReads, 2)
     }
 
     func testDefaultPasteboardAdapterSurvivesSequentialSurfaceAutoreleasePools() throws {
@@ -121,20 +213,6 @@ final class EVHostEffectsIntegrationTests: XCTestCase {
     func testPrimaryRegisterEffectRetainsTargetShapeAndExactPostTurnIdentity() throws {
         let (_, surface, session) = try makeSurface("abc")
         let host = CommandTurnHost()
-        host.snapshots = [
-            EVClipboardTurnSnapshot(
-                target: UInt32(VIEM_CLIPBOARD_TARGET_CLIPBOARD),
-                generation: 0,
-                plainText: nil,
-                isWritable: true
-            ),
-            EVClipboardTurnSnapshot(
-                target: UInt32(VIEM_CLIPBOARD_TARGET_PRIMARY),
-                generation: 0,
-                plainText: nil,
-                isWritable: true
-            ),
-        ]
         session.commandTurnHost = host
 
         try sendKeys("vl\"*y", through: session)
@@ -421,10 +499,10 @@ final class EVHostEffectsIntegrationTests: XCTestCase {
     }
 
     private func makeSurface(
-        _ text: String
+        _ text: String, type: String = EVDocument.plainTextType
     ) throws -> (EVCoreDocumentBackend, EVEditorSurfaceController, EVCoreViewSession) {
         let backend = EVCoreDocumentBackend()
-        try backend.readUntitled(source: Data(text.utf8), typeName: "public.plain-text")
+        try backend.readUntitled(source: Data(text.utf8), typeName: type)
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)
         surface.loadViewIfNeeded()
         surface.view.frame = NSRect(x: 0, y: 0, width: 520, height: 260)

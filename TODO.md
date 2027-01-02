@@ -6,14 +6,8 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 These are the remaining critical components from the original code quality review.
 
-- **Avoid copying the clipboard on every keystroke.** Both frontends supply
-  the same clipboard under `+` and `*`. With 1 MiB of plain text on the
-  clipboard, a cursor move allocates 2 MiB more in Rust than with an empty
-  clipboard. Reduce native capture and [bridge](src/core/ffi.rs) decoding
-  costs while preserving distinct targets, write permissions and the exact
-  snapshot used by retries, mappings, autocommands and `:registers`.
-  Measure cursor motion with empty, 1 MiB and 10 MiB clipboards. Changes to
-  `ffi.rs` need both native frontends rebuilt and tested.
+- **Verify clipboard payload reuse on Windows.** Rebuild and run
+  [the Windows native tests](src/win/README.md) against the new clipboard ABI.
 - **Layout.** [Simplify the implementation](#simplify-the-implementation).
 
 ## Layout

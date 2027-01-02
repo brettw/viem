@@ -92,7 +92,7 @@ pub unsafe extern "C" fn viem_core_view_has_pending_mapping(
 /// clipboard capabilities and owned effects follow the ordinary key protocol.
 ///
 /// # Safety
-/// The context and its nested input slices remain readable; writable outputs
+/// The context and its clipboard entries remain readable; writable outputs
 /// are aligned, valid and disjoint from each other and all input regions.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_flush_mapping_with_host_context(
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn viem_core_view_flush_mapping_with_host_context(
             clear_outcome(out_outcome)?;
             out_effect_batch.write(0);
         }
-        let clipboard = parsed?;
+        let (clipboard, _reader) = parsed?;
         let reservation = reserve_effect_batch()?;
         let (outcome, effects) = with_core_mut(handle, |core| {
             dispatch_event_with_effects(

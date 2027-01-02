@@ -14,6 +14,8 @@
 //! capacity, then provide a sufficiently large buffer. Returned byte strings
 //! are length-delimited and never NUL-terminated.
 
+mod clipboard;
+pub use clipboard::*;
 mod registers;
 pub use registers::*;
 mod application_config;
@@ -117,7 +119,7 @@ use std::str;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Version of the C ABI implemented by this library.
-pub const VIEM_CORE_ABI_VERSION: u32 = 11;
+pub const VIEM_CORE_ABI_VERSION: u32 = 12;
 
 /// Adds passive inline image metadata to the context-owned shaping contract.
 /// Image resources share the existing explicit fragment leases and metrics
@@ -595,33 +597,6 @@ impl Default for ViemUtf8Slice {
         Self {
             data: std::ptr::null(),
             length: 0,
-        }
-    }
-}
-
-/// One clipboard snapshot/capability for an input turn, including an optional
-/// validated Viem fragment JSON image. Each target may occur at most once.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ViemClipboardTurnEntry {
-    pub flags: u32,
-    pub target: u32,
-    pub generation: u64,
-    pub plain_text: ViemUtf8Slice,
-    pub fragment_json: ViemUtf8Slice,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ViemCommandTurnContext {
-    pub clipboards: *const ViemClipboardTurnEntry,
-    pub clipboard_count: u64,
-}
-
-impl Default for ViemCommandTurnContext {
-    fn default() -> Self {
-        Self {
-            clipboards: std::ptr::null(),
-            clipboard_count: 0,
         }
     }
 }
@@ -7010,14 +6985,6 @@ unsafe fn copy_output<T: Copy>(values: &[T], output: *mut T) {
     }
 }
 
-fn parse_clipboard_target(value: u32) -> Result<ClipboardTarget, ViemStatus> {
-    match value {
-        VIEM_CLIPBOARD_TARGET_CLIPBOARD => Ok(ClipboardTarget::Clipboard),
-        VIEM_CLIPBOARD_TARGET_PRIMARY => Ok(ClipboardTarget::Primary),
-        _ => Err(ViemStatus::InvalidArgument),
-    }
-}
-
 unsafe fn read_layout_identity(
     pointer: *const ViemLayoutSnapshotIdentity,
 ) -> Result<ViemLayoutSnapshotIdentity, ViemStatus> {
@@ -9243,7 +9210,7 @@ pub unsafe extern "C" fn viem_core_view_reveal_selection(
 ///
 /// # Safety
 ///
-/// `input` and `context` (including every nested UTF-8 slice) must remain
+/// `input` and `context` (including clipboard entries) must remain
 /// readable for this call. The two aligned writable outputs must be distinct
 /// from all inputs and from each other.
 #[no_mangle]
@@ -9268,7 +9235,7 @@ pub unsafe extern "C" fn viem_core_view_send_key_with_host_context(
 
         // Copy every caller-owned input before clearing either output. This
         // makes semantic validation failure deterministic without permitting
-        // an aliased nested clipboard string to be corrupted by output setup.
+        // an aliased clipboard entry to be corrupted by output setup.
         let raw_key = unsafe { input.read() };
         let parsed_context =
             unsafe { read_command_turn_context(context, &[outcome_region, effect_region]) };
@@ -9276,7 +9243,7 @@ pub unsafe extern "C" fn viem_core_view_send_key_with_host_context(
             clear_outcome(out_outcome)?;
             out_effect_batch.write(0);
         }
-        let clipboard = parsed_context?;
+        let (clipboard, _reader) = parsed_context?;
         let key = parse_key(raw_key)?;
         let reservation = reserve_effect_batch()?;
         let (outcome, effect_batch) =
@@ -9330,7 +9297,7 @@ pub unsafe extern "C" fn viem_core_view_send_text_with_host_context(
             clear_outcome(out_outcome)?;
             out_effect_batch.write(0);
         }
-        let clipboard = parsed_context?;
+        let (clipboard, _reader) = parsed_context?;
         let text = str::from_utf8(&text_bytes)
             .map_err(|_| ViemStatus::InvalidUtf8)?
             .to_owned();
@@ -15492,97 +15459,6 @@ pub unsafe extern "C" fn viem_core_copy_source_range_bytes(
         }
         Ok(())
     })
-}
-
-unsafe fn read_command_turn_context(
-    pointer: *const ViemCommandTurnContext,
-    forbidden_outputs: &[(usize, usize)],
-) -> Result<ClipboardCommandContext, ViemStatus> {
-    let region = typed_pointer_region(pointer, 1)?;
-    if forbidden_outputs
-        .iter()
-        .any(|output| regions_overlap(region, *output))
-    {
-        return Err(ViemStatus::InvalidArgument);
-    }
-    let context = unsafe { pointer.read() };
-    if context.clipboard_count > 2 {
-        return Err(ViemStatus::InvalidArgument);
-    }
-    let entries_region = typed_pointer_region(context.clipboards, context.clipboard_count)?;
-    if forbidden_outputs
-        .iter()
-        .any(|output| regions_overlap(entries_region, *output))
-    {
-        return Err(ViemStatus::InvalidArgument);
-    }
-    let entries = if context.clipboard_count == 0 {
-        Vec::new()
-    } else {
-        unsafe {
-            slice::from_raw_parts(context.clipboards, checked_length(context.clipboard_count)?)
-        }
-        .to_vec()
-    };
-    let mut result = ClipboardCommandContext::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for entry in entries {
-        if entry.flags & !(VIEM_CLIPBOARD_TURN_HAS_READ | VIEM_CLIPBOARD_TURN_WRITABLE) != 0 {
-            return Err(ViemStatus::InvalidArgument);
-        }
-        let target = parse_clipboard_target(entry.target)?;
-        if !seen.insert(target) {
-            return Err(ViemStatus::InvalidArgument);
-        }
-        for region in [
-            typed_pointer_region(entry.plain_text.data, entry.plain_text.length)?,
-            typed_pointer_region(entry.fragment_json.data, entry.fragment_json.length)?,
-        ] {
-            if forbidden_outputs
-                .iter()
-                .any(|output| regions_overlap(region, *output))
-            {
-                return Err(ViemStatus::InvalidArgument);
-            }
-        }
-        if entry.flags & VIEM_CLIPBOARD_TURN_HAS_READ != 0 {
-            let text = str::from_utf8(unsafe {
-                input_bytes(entry.plain_text.data, entry.plain_text.length)?
-            })
-            .map_err(|_| ViemStatus::InvalidUtf8)?
-            .to_owned();
-            let content = if entry.fragment_json.length == 0 {
-                ClipboardContent::from_plain_text(text)
-            } else {
-                let bytes =
-                    unsafe { input_bytes(entry.fragment_json.data, entry.fragment_json.length)? };
-                let register = str::from_utf8(bytes)
-                    .ok()
-                    .and_then(|json| {
-                        crate::document::ClipboardFragment::from_json(json, &text).ok()
-                    })
-                    .and_then(|fragment| {
-                        crate::command::RegisterValue::from_clipboard_fragment(fragment).ok()
-                    });
-                ClipboardContent::try_new(text, register)
-                    .map_err(|_| ViemStatus::InvalidArgument)?
-            };
-            result = result.with_read(ClipboardSnapshot::new(
-                target,
-                ClipboardGeneration(entry.generation),
-                content,
-            ));
-        } else if entry.generation != 0
-            || entry.plain_text.length != 0
-            || entry.fragment_json.length != 0
-        {
-            return Err(ViemStatus::InvalidArgument);
-        }
-        if entry.flags & VIEM_CLIPBOARD_TURN_WRITABLE != 0 {
-            result = result.with_write(target);
-        }
-    }
-    Ok(result)
 }
 
 /// Copy versioned source/style clipboard JSON for an exact formatted range.

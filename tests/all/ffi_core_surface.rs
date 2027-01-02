@@ -637,6 +637,23 @@ fn utf8_slice(bytes: &[u8]) -> ViemUtf8Slice {
     }
 }
 
+struct TestClipboardPayload(ViemClipboardPayloadHandle);
+
+impl Drop for TestClipboardPayload {
+    fn drop(&mut self) {
+        assert_eq!(viem_clipboard_payload_release(self.0), ViemStatus::Ok);
+    }
+}
+
+fn clipboard_payload(text: &[u8]) -> TestClipboardPayload {
+    let mut handle = 0;
+    assert_eq!(
+        unsafe { viem_clipboard_payload_create(utf8_slice(text), utf8_slice(b""), &mut handle) },
+        ViemStatus::Ok
+    );
+    TestClipboardPayload(handle)
+}
+
 fn add_test_view(
     core: &TestCore,
     context: *mut FakeProviderContext,
@@ -784,6 +801,7 @@ fn host_key(
             entries.as_ptr()
         },
         clipboard_count: entries.len() as u64,
+        ..ViemCommandTurnContext::default()
     };
     let mut outcome = ViemCoreOutcome::default();
     let mut effects = 0;
@@ -858,13 +876,14 @@ fn host_context_turns_exchange_clipboards_and_own_raw_ex_effects() {
     let mut provider_context = Box::new(FakeProviderContext::new(core.handle));
     let (view, _) = add_test_view(&core, &mut *provider_context);
 
-    let invalid = [0xff_u8];
+    let stale = clipboard_payload(b"stale");
+    let payload = stale.0;
+    drop(stale);
     let bad_entry = ViemClipboardTurnEntry {
         flags: VIEM_CLIPBOARD_TURN_HAS_READ,
         target: VIEM_CLIPBOARD_TARGET_CLIPBOARD,
         generation: 4,
-        plain_text: utf8_slice(&invalid),
-        ..ViemClipboardTurnEntry::default()
+        payload,
     };
     let mut rejected_outcome = ViemCoreOutcome {
         flags: u32::MAX,
@@ -874,6 +893,7 @@ fn host_context_turns_exchange_clipboards_and_own_raw_ex_effects() {
     let bad_context = ViemCommandTurnContext {
         clipboards: &bad_entry,
         clipboard_count: 1,
+        ..ViemCommandTurnContext::default()
     };
     assert_eq!(
         unsafe {
@@ -886,20 +906,19 @@ fn host_context_turns_exchange_clipboards_and_own_raw_ex_effects() {
                 &mut rejected_effect,
             )
         },
-        ViemStatus::InvalidUtf8
+        ViemStatus::InvalidHandle
     );
     assert_eq!(rejected_outcome, ViemCoreOutcome::default());
     assert_eq!(rejected_effect, 0);
     assert_eq!(document_state(&core).document_revision, 0);
 
     host_chars(&core, view, "\"+");
-    let pasted = "世界👋";
+    let pasted = clipboard_payload("世界👋".as_bytes());
     let read_entry = ViemClipboardTurnEntry {
         flags: VIEM_CLIPBOARD_TURN_HAS_READ,
         target: VIEM_CLIPBOARD_TARGET_CLIPBOARD,
         generation: 77,
-        plain_text: utf8_slice(pasted.as_bytes()),
-        ..ViemClipboardTurnEntry::default()
+        payload: pasted.0,
     };
     let (status, paste_outcome, paste_effects) = host_key(
         &core,
@@ -984,18 +1003,20 @@ fn register_effect_captures_both_clipboards_from_the_executing_turn() {
     let mut provider = Box::new(FakeProviderContext::new(core.handle));
     let (view, _) = add_test_view(&core, &mut *provider);
     host_chars(&core, view, ":registers");
+    let clipboard = clipboard_payload(b"clipboard");
+    let primary = clipboard_payload(b"primary");
     let entries = [
-        (VIEM_CLIPBOARD_TARGET_CLIPBOARD, "clipboard"),
-        (VIEM_CLIPBOARD_TARGET_PRIMARY, "primary"),
+        (VIEM_CLIPBOARD_TARGET_CLIPBOARD, clipboard.0),
+        (VIEM_CLIPBOARD_TARGET_PRIMARY, primary.0),
     ]
-    .map(|(target, text)| ViemClipboardTurnEntry {
+    .map(|(target, payload)| ViemClipboardTurnEntry {
         flags: VIEM_CLIPBOARD_TURN_HAS_READ,
         target,
         generation: 1,
-        plain_text: utf8_slice(text.as_bytes()),
-        ..ViemClipboardTurnEntry::default()
+        payload,
     });
     let (status, _, effects) = host_key(&core, view, key(VIEM_KEY_ENTER, 0), &entries);
+    drop((clipboard, primary));
     assert_eq!(status, ViemStatus::Ok);
     let batch = copy_effect_batch(effects);
     assert_eq!(viem_effect_batch_release(effects), ViemStatus::Ok);
@@ -4920,16 +4941,17 @@ fn middle_click_uses_the_insertion_hit_and_rejects_stale_layout() {
     let target = ViemLayoutHitTestRequest {
         identity: info.identity, flags: 0, x: geometry.rect.x, y: geometry.rect.y + geometry.rect.height / 2.0,
     };
+    let payload = clipboard_payload(b"!");
     let entry = ViemClipboardTurnEntry {
         target: VIEM_CLIPBOARD_TARGET_CLIPBOARD,
         flags: VIEM_CLIPBOARD_TURN_HAS_READ,
         generation: 1,
-        plain_text: utf8_slice(b"!"),
-        ..ViemClipboardTurnEntry::default()
+        payload: payload.0,
     };
     let clipboard = ViemCommandTurnContext {
         clipboards: &entry,
         clipboard_count: 1,
+        ..ViemCommandTurnContext::default()
     };
     let mut effects = 0;
     assert_eq!(unsafe {
@@ -4947,16 +4969,37 @@ fn middle_click_uses_the_insertion_hit_and_rejects_stale_layout() {
 }
 
 #[test]
+fn clipboard_payload_rejects_invalid_utf8_and_overlapping_outputs() {
+    let mut handle = u64::MAX;
+    let empty = utf8_slice(b"");
+    assert_eq!(
+        unsafe { viem_clipboard_payload_create(utf8_slice(&[0xff]), empty, &mut handle) },
+        ViemStatus::InvalidUtf8
+    );
+    assert_eq!(handle, 0);
+    let alias = ViemUtf8Slice {
+        data: (&handle as *const u64).cast(),
+        length: 1,
+    };
+    for (text, fragment) in [(alias, empty), (empty, alias)] {
+        assert_eq!(
+            unsafe { viem_clipboard_payload_create(text, fragment, &mut handle) },
+            ViemStatus::InvalidArgument
+        );
+    }
+}
+
+#[test]
 fn current_host_context_checks_targets_counts_and_nested_output_aliases() {
     let core = create_core(b"text", ViemDocumentOptions::default());
     let mut provider = Box::new(FakeProviderContext::new(core.handle));
     let (view, _) = add_test_view(&core, provider.as_mut());
+    let payload = clipboard_payload(b"clipboard");
     let entry = ViemClipboardTurnEntry {
         target: VIEM_CLIPBOARD_TARGET_CLIPBOARD,
         flags: VIEM_CLIPBOARD_TURN_HAS_READ,
         generation: 1,
-        plain_text: utf8_slice(b"clipboard"),
-        ..ViemClipboardTurnEntry::default()
+        payload: payload.0,
     };
     let (status, _, effects) = host_key(
         &core,
@@ -4990,30 +5033,14 @@ fn current_host_context_checks_targets_counts_and_nested_output_aliases() {
         );
         assert_eq!(effects, 0);
     }
-    for alias_fragment in [false, true] {
+    {
         let mut outcome = ViemCoreOutcome::default();
-        let alias = ViemUtf8Slice {
-            data: (&outcome as *const ViemCoreOutcome).cast(),
-            length: 1,
-        };
-        let entry = if alias_fragment {
-            ViemClipboardTurnEntry {
-                fragment_json: alias,
-                ..entry
-            }
-        } else {
-            ViemClipboardTurnEntry {
-                plain_text: alias,
-                ..entry
-            }
-        };
         let context = ViemCommandTurnContext {
-            clipboards: &entry,
+            clipboards: (&outcome as *const ViemCoreOutcome).cast(),
             clipboard_count: 1,
+            ..ViemCommandTurnContext::default()
         };
         let mut effects = 0;
-        // Deliberately overlap a nested readable field with writable output;
-        // the ABI validates the relation before interpreting its bytes.
         assert_eq!(
             unsafe {
                 viem_core_view_send_key_with_host_context(

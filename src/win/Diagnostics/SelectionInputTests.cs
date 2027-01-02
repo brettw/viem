@@ -408,9 +408,7 @@ internal static class SelectionInputTests
                 "bare put after a Windows clipboard yank retains the unnamed linewise register");
             view.Undo();
             await Start();
-            view.ClipboardText = linewiseCopy.Text;
-            view.ClipboardFragment = linewiseCopy.Fragment;
-            view.ClipboardGeneration++;
+            view.Clipboard.Set(linewiseCopy.Text, linewiseCopy.Fragment);
             view.Command("j\"*p");
             Check(pane.Document.FormattedText() == "alpha beta\nsecond line\nalpha beta\nthird\n",
                 "Windows clipboard round trip retains linewise Vim put semantics");

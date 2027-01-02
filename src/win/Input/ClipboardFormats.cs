@@ -43,6 +43,62 @@ internal static class ClipboardFormats
         isolatedChanged?.Invoke(null, EventArgs.Empty);
     }
 #endif
+    // All editor panes use the same UI dispatcher and native clipboard.
+    // Subscribe once, and ignore async reads superseded by a newer publication.
+    private static ClipboardState? current;
+    private static int paneCount;
+    private static Task<(string Text, string Fragment)>? latestRead;
+
+    internal static ClipboardState AttachPane()
+    {
+        if (current == null)
+        {
+            ContentChanged += ClipboardChanged;
+            current = new ClipboardState();
+        }
+        paneCount++;
+        return current;
+    }
+
+    internal static void DetachPane()
+    {
+        if (--paneCount != 0) return;
+        ContentChanged -= ClipboardChanged;
+        latestRead = null;
+        current?.Dispose();
+        current = null;
+    }
+
+    private static async void ClipboardChanged(object? sender, object e)
+    {
+        try { await Refresh(); }
+        catch (Exception) { /* A background notification is best effort. Explicit paste reports failures. */ }
+    }
+
+    internal static async Task<bool> Refresh()
+    {
+        var target = current;
+        if (target == null) return false;
+        // An explicit paste can race a focus refresh or change notification.
+        // Follow the latest read so a delayed result cannot overwrite it.
+        latestRead = Read();
+        while (latestRead is { } pending)
+        {
+            var data = await pending;
+            if (current != target) return false;
+            if (latestRead != pending) continue;
+            latestRead = null;
+            target.Set(data.Text, data.Fragment);
+        }
+        return true;
+    }
+
+    private static void RecordWrite(string text, string fragment)
+    {
+        latestRead = null;
+        current?.Set(text, fragment);
+    }
+
     public static event EventHandler<object> ContentChanged
     {
         add {
@@ -190,12 +246,13 @@ internal static class ClipboardFormats
             data.SetHtmlFormat(HtmlFormatHelper.CreateHtmlFormat(Html(fragment)));
         }
 #if DEBUG
-        if (Isolated) { PublishIsolated(new(data, null)); return; }
+        if (Isolated) { PublishIsolated(new(data, null)); RecordWrite(text, fragment); return; }
 #endif
         for (int attempt = 0; ; attempt++)
-            try { Clipboard.SetContent(data); Clipboard.Flush(); return; }
+            try { Clipboard.SetContent(data); Clipboard.Flush(); break; }
             catch (Exception error) when (Transient(error) && attempt < 4)
             { Thread.Sleep(10 * (attempt + 1)); }
+        RecordWrite(text, fragment);
     }
     private static bool Transient(Exception error) => error is COMException && error.HResult is
         unchecked((int)0x800401D0) // CLIPBRD_E_CANT_OPEN

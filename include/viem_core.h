@@ -8,12 +8,13 @@
 extern "C" {
 #endif
 
-#define VIEM_CORE_ABI_VERSION 11u
+#define VIEM_CORE_ABI_VERSION 12u
 #define VIEM_TEXT_MEASUREMENT_PROVIDER_ABI_VERSION 4u
 
 typedef uint64_t ViemCoreHandle;
 /* Owned immutable command-turn effects; zero means no effects. */
 typedef uint64_t ViemEffectBatchHandle;
+typedef uint64_t ViemClipboardPayloadHandle;
 /* Owned immutable standalone HTML export; release after copying its bytes. */
 typedef uint64_t ViemHtmlExportHandle;
 typedef uint64_t ViemViewId;
@@ -499,17 +500,27 @@ typedef struct ViemUtf8Slice {
   uint64_t length;
 } ViemUtf8Slice;
 
-/* One snapshot/capability per clipboard target, with optional private JSON. */
+/* At most one entry per target. HAS_READ requires a live payload, which
+ * may be shared by targets and turns. Without it, generation and payload
+ * must both be zero. WRITABLE is independent of read access. */
 typedef struct ViemClipboardTurnEntry {
   uint32_t flags;
   uint32_t target;
   uint64_t generation;
-  ViemUtf8Slice plain_text;
-  ViemUtf8Slice fragment_json;
+  ViemClipboardPayloadHandle payload;
 } ViemClipboardTurnEntry;
+/* Optional shared system clipboard, instead of HAS_READ entries. Called at
+ * most once on the calling thread, on first use, outside publication.
+ * Return zero if unavailable, otherwise set generation and transfer one
+ * owned payload to the core. The reader and its context must remain valid
+ * until the synchronous host-context call returns. */
+typedef ViemClipboardPayloadHandle (*ViemReadClipboardCallback)(
+    void *context, uint64_t *generation);
 typedef struct ViemCommandTurnContext {
   const ViemClipboardTurnEntry *clipboards;
   uint64_t clipboard_count;
+  ViemReadClipboardCallback read_shared;
+  void *reader_context;
 } ViemCommandTurnContext;
 
 /* Offset and length in the UTF-8 string arena copied with an effect batch. */
@@ -2279,6 +2290,13 @@ ViemStatus viem_core_view_use_selection_for_find(
 ViemStatus viem_core_view_reveal_selection(
     ViemCoreHandle core, ViemViewId view,
     ViemCoreOutcome *out_outcome);
+
+/* Copies UTF-8 text and decodes optional private fragment JSON once.
+ * Input slices must be readable and disjoint from out_payload. On success
+ * keep the handle alive through its last turn, then release it once. */
+ViemStatus viem_clipboard_payload_create(ViemUtf8Slice plain_text,
+    ViemUtf8Slice fragment_json, ViemClipboardPayloadHandle *out_payload);
+ViemStatus viem_clipboard_payload_release(ViemClipboardPayloadHandle payload);
 
 /*
  * Host-context turns consume immutable per-turn clipboard snapshots and

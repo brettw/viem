@@ -37,6 +37,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
     internal bool? InitialNumber { get; set; }
     internal Point WindowFocusPoint { get { try { if (View != null) { var caret = View.CaretGeometry(); var viewport = View.Viewport; return new(caret.rect.x - viewport.left + GutterWidth, caret.rect.y - viewport.top); } } catch { } return new(ActualWidth / 2, ActualHeight / 2); } }
     private readonly EditorWindow window;
+    private readonly ClipboardState clipboard;
     private readonly Preferences preferences;
     internal CanvasControl Canvas { get; } = new() { UseSharedDevice = true };
     private readonly TextBox input;
@@ -277,7 +278,6 @@ internal sealed partial class EditorPane : Grid, IDisposable
         dragScroll.Tick += (_, _) => Run(AdvanceDragScroll);
         mapping.Tick += (_, _) => { mapping.Stop(); if (View?.HasPendingMapping == true) Run(() => View.FlushMapping()); };
         preferences.Changed += PreferencesChanged; Document.Changed += DocumentChanged;
-        ClipboardFormats.ContentChanged += ClipboardChanged;
         var context = new MenuFlyout();
         foreach (var (title, action) in new (string, Func<Task>)[] { ("Cut", () => Copy(true)), ("Copy", () => Copy(false)), ("Copy Source", CopySource), ("Paste", () => Paste()), ("Paste and Match Style", () => Paste(true)), ("Select All", () => { SelectAll(); return Task.CompletedTask; }) })
         { var item = new MenuFlyoutItem { Text = title }; item.Click += (_, _) => Enqueue(action); context.Items.Add(item); }
@@ -289,6 +289,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
             Run(() => { TargetTableContext(point); context.ShowAt(Canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point }); });
         };
         ApplyTheme();
+        clipboard = ClipboardFormats.AttachPane();
     }
     private uint NewDisplay(CoreDocument document) => diffBasePane || window.IsDiffWindow
         ? VIEM_VIEW_DISPLAY_DIFF : preferences.InitialDisplay(document);
@@ -310,7 +311,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
         bool unwrappedCode = preferences.StartupCommands.Length == 0 && !preferences.CodeWordWrap;
         using (Diagnostics.StartupPerformance.Measure("editor.createView"))
             View = new(Document, Canvas.Device, DispatcherQueue, (float)Canvas.ActualWidth, (float)Canvas.ActualHeight,
-                padding, InitialDisplay ?? NewDisplay(Document), preferences.ZoomScale, unwrappedCode);
+                padding, InitialDisplay ?? NewDisplay(Document), preferences.ZoomScale, unwrappedCode, clipboard);
         View.SetHostRegister(35, AlternatePath ?? "");
         View.Changed += Refresh; View.Effects += ApplyEffects; View.ZoomChanged += RememberZoom; View.BackgroundWorkFailed += Report;
         // Startup effects still run in order. Coalesce the resulting view
@@ -335,7 +336,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
     {
         if (View == null) return null;
         var padding = new ViemLayoutInsets { top = preferences.Margin("top"), left = preferences.Margin("left"), bottom = preferences.Margin("bottom"), right = preferences.Margin("right") };
-        var prepared = new CoreView(document, Canvas.Device, DispatcherQueue, (float)Canvas.ActualWidth, (float)Canvas.ActualHeight, padding, newFile ? NewDisplay(document) : View.Display);
+        var prepared = new CoreView(document, Canvas.Device, DispatcherQueue, (float)Canvas.ActualWidth, (float)Canvas.ActualHeight, padding, newFile ? NewDisplay(document) : View.Display, clipboard: clipboard);
         try
         {
             var viewport = View.Viewport;
@@ -352,9 +353,6 @@ internal sealed partial class EditorPane : Grid, IDisposable
             prepared.MarkdownAutodetect(preferences.MarkdownAutodetect);
             prepared.SmartQuotes(preferences.SmartQuotes);
             prepared.SmartHome(preferences.SmartHome);
-            prepared.ClipboardText = View.ClipboardText;
-            prepared.ClipboardFragment = View.ClipboardFragment;
-            prepared.ClipboardGeneration = View.ClipboardGeneration;
             if (!newFile) prepared.RestorePosition(View);
             return prepared;
         }
@@ -552,14 +550,11 @@ internal sealed partial class EditorPane : Grid, IDisposable
 #if DEBUG
     internal void HoldInputForTest(Task gate) => Enqueue(() => gate);
 #endif
-    private async void ClipboardChanged(object? sender, object e) { await RefreshClipboard(false); }
     private async Task<bool> RefreshClipboard(bool reportFailure = true)
     {
         if (View is not { } origin) return false;
         try {
-            var data = await ClipboardFormats.Read();
-            if (View != origin) return false; View.ClipboardText = data.Text; View.ClipboardFragment = data.Fragment; View.ClipboardGeneration++;
-            return true;
+            return await ClipboardFormats.Refresh() && View == origin;
         } catch (Exception e) { if (reportFailure) SetMessage("Clipboard unavailable: " + e.Message); return false; }
     }
     public Task Copy(bool cut)
@@ -622,7 +617,6 @@ internal sealed partial class EditorPane : Grid, IDisposable
             var data = clipboardOverride ?? (write.Text, write.Fragment);
             try {
                 ClipboardFormats.Write(data.Text, data.Fragment);
-                View!.ClipboardText = data.Text; View.ClipboardFragment = data.Fragment; View.ClipboardGeneration++;
             } catch (Exception error) {
                 // Core may already have committed the command. Keep its undo
                 // and finish publishing the new frame; never replay the input.
@@ -1159,7 +1153,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
         DismissCodeBlockLanguageMenu();
         DismissLinkPopup(suppress: false); DismissImagePopup(suppress: false);
         ResetImagePreviews();
-        preferences.Changed -= PreferencesChanged; Document.Changed -= DocumentChanged; ClipboardFormats.ContentChanged -= ClipboardChanged;
+        preferences.Changed -= PreferencesChanged; Document.Changed -= DocumentChanged;
         if (View != null) View.ZoomChanged -= RememberZoom;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18362)) scrollbarSettings.AutoHideScrollBarsChanged -= ScrollBarPreferenceChanged;
         InvalidateDrawingCache();
@@ -1168,6 +1162,6 @@ internal sealed partial class EditorPane : Grid, IDisposable
         statusDragTarget = null; statusDragNeedsSplit = false;
         status.ReleasePointerCaptures();
         ProtectedCursor = null; gutterCursor?.Dispose(); columnCursor?.Dispose(); textArrowCursor.Dispose(); textInsertionCursor.Dispose();
-        ClearNumberLayouts(); ClearStatusText(); View?.Dispose(); View = null; prompt.Dispose(); status.Dispose(); statusBox.RemoveFromVisualTree(); statusTextCanvas.RemoveFromVisualTree(); lineNumberCanvas.RemoveFromVisualTree(); scrollbarPaint.RemoveFromVisualTree(); Canvas.RemoveFromVisualTree();
+        ClearNumberLayouts(); ClearStatusText(); View?.Dispose(); View = null; ClipboardFormats.DetachPane(); prompt.Dispose(); status.Dispose(); statusBox.RemoveFromVisualTree(); statusTextCanvas.RemoveFromVisualTree(); lineNumberCanvas.RemoveFromVisualTree(); scrollbarPaint.RemoveFromVisualTree(); Canvas.RemoveFromVisualTree();
     }
 }

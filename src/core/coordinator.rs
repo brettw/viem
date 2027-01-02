@@ -337,9 +337,8 @@ pub enum CoreEvent {
     /// continue in the same coordinator turn after cancellation; other input
     /// is consumed by the cancellation.
     Input(InputEvent),
-    /// Ordinary input with immutable clipboard reads and write capabilities
-    /// captured by the host before this coordinator turn. Provider I/O is not
-    /// performed while core owns mutable document/view state.
+    /// Host capabilities for one input. A shared native clipboard can be
+    /// captured at the first register read, before publishing the edit.
     InputWithClipboard {
         input: InputEvent,
         clipboard: ClipboardCommandContext,

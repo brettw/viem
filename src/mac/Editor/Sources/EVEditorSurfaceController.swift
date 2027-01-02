@@ -1690,7 +1690,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     }
 
     private func pastePlainText() {
-        guard pasteboard.viemString() != nil,
+        guard pasteboard.viemCanReadString(),
               let session
         else {
             backend.configuration.scriptOptions.beep()
@@ -1871,27 +1871,8 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
 
 @MainActor
 extension EVEditorSurfaceController: EVCommandTurnHost {
-    func clipboardSnapshotsForCommandTurn() -> [EVClipboardTurnSnapshot] {
-        let text = pasteboard.viemString()
-        let fragment = pasteMatchesStyle || viewFormat == .code ? nil : pasteboard.viemData(forType: EVClipboardRepresentations.fragmentType)
-        let generation = text == nil ? 0 : pasteboard.viemGeneration
-        let writable = pasteboard.viemIsWritable
-        return [
-            EVClipboardTurnSnapshot(
-                target: UInt32(VIEM_CLIPBOARD_TARGET_CLIPBOARD),
-                generation: generation,
-                plainText: text,
-                isWritable: writable,
-                fragmentJSON: fragment
-            ),
-            EVClipboardTurnSnapshot(
-                target: UInt32(VIEM_CLIPBOARD_TARGET_PRIMARY),
-                generation: generation,
-                plainText: text,
-                isWritable: writable,
-                fragmentJSON: fragment
-            ),
-        ]
+    func clipboardForCommandTurn() -> EVClipboardTurn {
+        EVClipboardTurn(pasteboard, plainOnly: pasteMatchesStyle || viewFormat == .code)
     }
 
     /// Map one exported window effect. The core has already validated the

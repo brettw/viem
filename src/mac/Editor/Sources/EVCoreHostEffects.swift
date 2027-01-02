@@ -75,12 +75,68 @@ final class EVAppKitPasteboardAccess: EVPasteboardAccess {
     }
 }
 
-struct EVClipboardTurnSnapshot: Equatable {
-    let target: UInt32
-    let generation: UInt64
-    let plainText: String?
-    let isWritable: Bool
-    var fragmentJSON: Data? = nil
+/// AppKit can replace text or fulfill a promise without advancing changeCount.
+/// Bind the board and representation policy now. Rust requests the data once
+/// if the command actually needs it, sharing the result across both registers.
+@MainActor
+final class EVClipboardTurn {
+    let pasteboard: any EVPasteboardAccess
+    let plainOnly: Bool
+
+    init(_ pasteboard: any EVPasteboardAccess, plainOnly: Bool) {
+        self.pasteboard = pasteboard
+        self.plainOnly = plainOnly
+    }
+
+    private func capture() -> (ViemClipboardPayloadHandle, UInt64) {
+        // A promised representation can change ownership during the read.
+        for _ in 0 ..< 2 {
+            let generation = pasteboard.viemGeneration
+            let string = pasteboard.viemString()
+            let fragment = plainOnly || string == nil ? nil : pasteboard.viemData(forType: EVClipboardRepresentations.fragmentType)
+            guard generation == pasteboard.viemGeneration else { continue }
+            guard var text = string else { break }
+            var handle: ViemClipboardPayloadHandle = 0
+            let status = text.withUTF8 { bytes in
+                (fragment ?? Data()).withUnsafeBytes { json in
+                    viem_clipboard_payload_create(
+                        ViemUtf8Slice(data: bytes.baseAddress, length: UInt64(bytes.count)),
+                        ViemUtf8Slice(data: json.bindMemory(to: UInt8.self).baseAddress, length: UInt64(json.count)),
+                        &handle
+                    )
+                }
+            }
+            guard status == UInt32(VIEM_STATUS_OK) else { break }
+            return (handle, generation)
+        }
+        return (0, 0)
+    }
+
+    func withContext(_ body: (UnsafePointer<ViemCommandTurnContext>) -> UInt32) -> UInt32 {
+        var context = ViemCommandTurnContext()
+        context.reader_context = Unmanaged.passUnretained(self).toOpaque()
+        context.read_shared = { opaque, generation in
+            guard let opaque, let generation else { return 0 }
+            let turn = Unmanaged<EVClipboardTurn>.fromOpaque(opaque).takeUnretainedValue()
+            let (payload, change) = MainActor.assumeIsolated { turn.capture() }
+            generation.pointee = change
+            return payload
+        }
+        let writable = pasteboard.viemIsWritable
+        let entries = [UInt32(VIEM_CLIPBOARD_TARGET_CLIPBOARD), UInt32(VIEM_CLIPBOARD_TARGET_PRIMARY)].map {
+            var entry = ViemClipboardTurnEntry()
+            entry.target = $0
+            if writable { entry.flags = UInt32(VIEM_CLIPBOARD_TURN_WRITABLE) }
+            return entry
+        }
+        return withExtendedLifetime(self) {
+            entries.withUnsafeBufferPointer { buffer in
+                context.clipboards = buffer.baseAddress
+                context.clipboard_count = UInt64(buffer.count)
+                return withUnsafePointer(to: &context, body)
+            }
+        }
+    }
 }
 
 struct EVHostEffectAccessCounters: Equatable {
@@ -184,7 +240,7 @@ struct EVHostEffectBatch: Equatable {
 
 @MainActor
 protocol EVCommandTurnHost: AnyObject {
-    func clipboardSnapshotsForCommandTurn() -> [EVClipboardTurnSnapshot]
+    func clipboardForCommandTurn() -> EVClipboardTurn
     func applyHostEffectBatch(_ batch: EVHostEffectBatch) throws
 }
 
@@ -203,59 +259,14 @@ private struct EVRawEffectBatch {
 }
 
 extension EVCoreViewSession {
-    func withCommandTurnContext<Result>(
-        _ body: (UnsafePointer<ViemCommandTurnContext>) -> Result
-    ) -> Result {
-        let snapshots = commandTurnHost?.clipboardSnapshotsForCommandTurn() ?? []
-        var arena = Data()
-        var ranges: [Range<Int>?] = []
-        var fragmentRanges: [Range<Int>?] = []
-        ranges.reserveCapacity(snapshots.count)
-        for snapshot in snapshots {
-            if let text = snapshot.plainText {
-                let start = arena.count
-                arena.append(contentsOf: text.utf8)
-                ranges.append(start ..< arena.count)
-            } else {
-                ranges.append(nil)
-            }
-            if let fragment = snapshot.fragmentJSON, snapshot.plainText != nil {
-                let start = arena.count
-                arena.append(fragment)
-                fragmentRanges.append(start ..< arena.count)
-            } else { fragmentRanges.append(nil) }
+    func withCommandTurnContext(
+        _ body: (UnsafePointer<ViemCommandTurnContext>) -> UInt32
+    ) -> UInt32 {
+        if let host = commandTurnHost {
+            return host.clipboardForCommandTurn().withContext(body)
         }
-
-        return arena.withUnsafeBytes { bytes in
-            let entries = snapshots.enumerated().map { index, snapshot in
-                var entry = ViemClipboardTurnEntry()
-                entry.target = snapshot.target
-                entry.generation = snapshot.generation
-                if snapshot.plainText != nil {
-                    entry.flags |= UInt32(VIEM_CLIPBOARD_TURN_HAS_READ)
-                    if let range = ranges[index] {
-                        entry.plain_text.data = bytes.bindMemory(to: UInt8.self).baseAddress?
-                            .advanced(by: range.lowerBound)
-                        entry.plain_text.length = UInt64(range.count)
-                    }
-                }
-                if snapshot.isWritable {
-                    entry.flags |= UInt32(VIEM_CLIPBOARD_TURN_WRITABLE)
-                }
-                if let range = fragmentRanges[index] {
-                    entry.fragment_json.data = bytes.bindMemory(to: UInt8.self).baseAddress?
-                        .advanced(by: range.lowerBound)
-                    entry.fragment_json.length = UInt64(range.count)
-                }
-                return entry
-            }
-            return entries.withUnsafeBufferPointer { entryBuffer in
-                var context = ViemCommandTurnContext()
-                context.clipboards = entryBuffer.baseAddress
-                context.clipboard_count = UInt64(entryBuffer.count)
-                return withUnsafePointer(to: &context, body)
-            }
-        }
+        var empty = ViemCommandTurnContext()
+        return withUnsafePointer(to: &empty, body)
     }
 
     func copyAndReleaseHostEffectBatch(

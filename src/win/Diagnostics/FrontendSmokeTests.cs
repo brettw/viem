@@ -180,15 +180,26 @@ internal static class FrontendSmokeTests
         Check(copied == "Hello alpha beta\n", "Windows maps Vim's * register to the system clipboard");
         view.Key(VIEM_KEY_ESCAPE);
         view.Command("G");
-        view.ClipboardText = " pasted ";
+        view.Clipboard.Set("old");
+        view.NativeAction(VIEM_NATIVE_SELECT_LINE);
+        Check(view.Clipboard.PayloadForTesting == 0, "native selection skips clipboard decoding");
+        view.Key(VIEM_KEY_ESCAPE);
+        ulong capture = view.Clipboard.PayloadForTesting;
+        view.Command("lh");
+        Check(capture != 0 && view.Clipboard.PayloadForTesting == capture, "cursor motion reuses the clipboard payload");
+        view.Clipboard.Set(" pasted ");
         view.Paste(true);
+        Check(view.Clipboard.PayloadForTesting != capture, "changed clipboard replaces payload");
         Check(doc.FormattedText().Contains(" pasted "), "clipboard host-context paste");
         view.Key(VIEM_KEY_ESCAPE);
         view.Ex("set nowrap");
         Check((view.Viewport.flags & VIEM_VIEWPORT_STATE_WRAP) == 0, "Ex options affect view");
         view.Ex("%s/alpha/ALPHA/g");
         Check(doc.FormattedText().Contains("ALPHA"), "Ex substitute");
-        using var other = new CoreView(doc, device, dispatcher, 350, 250);
+        using var other = new CoreView(doc, device, dispatcher, 350, 250, clipboard: view.Clipboard);
+        capture = view.Clipboard.PayloadForTesting;
+        other.Key(VIEM_KEY_ESCAPE);
+        Check(capture != 0 && other.Clipboard.PayloadForTesting == capture, "split views share one decoded clipboard");
         other.Refresh();
         Check(other.Document.FormattedText() == doc.FormattedText(), "split views share document state");
     }
@@ -218,7 +229,7 @@ internal static class FrontendSmokeTests
     {
         view.Command("i");
         view.Key(VIEM_KEY_CONTROL_CHARACTER, 'q');
-        view.ClipboardText = "paste";
+        view.Clipboard.Set("paste");
         view.Paste(true);
         Check(doc.FormattedText() == "pasteabc", "Windows paste overrides literal-next input");
     }
@@ -226,7 +237,7 @@ internal static class FrontendSmokeTests
     private static void CharacterPaste(CoreDocument doc, CoreView view, bool insertMode, string mode)
     {
         if (insertMode) view.Command("i");
-        view.ClipboardText = "ZZ";
+        view.Clipboard.Set("ZZ");
         view.Paste();
         Check(doc.FormattedText() == "ZZabc" && view.Presentation.cursor_utf8_offset == 2
             && view.Presentation.mode == (insertMode ? VIEM_MODE_INSERT : VIEM_MODE_NORMAL),
@@ -237,7 +248,7 @@ internal static class FrontendSmokeTests
     {
         view.Command("jl");
         if (insertMode) view.Command("i");
-        view.ClipboardText = "ZZ\nYY\n";
+        view.Clipboard.Set("ZZ\nYY\n");
         view.Paste(true);
         Check(doc.FormattedText() == "abc\nZZ\nYY\ndef\nghi" && view.Presentation.cursor_utf8_offset == 10
             && view.Presentation.mode == (insertMode ? VIEM_MODE_INSERT : VIEM_MODE_NORMAL),
@@ -250,7 +261,7 @@ internal static class FrontendSmokeTests
     private static void CommitMessagePaste(CoreDocument doc, CoreView view, bool insertMode, string mode)
     {
         if (insertMode) view.Command("i");
-        view.ClipboardText = "Subject\n\nDetails\n";
+        view.Clipboard.Set("Subject\n\nDetails\n");
         view.Paste();
         Check(doc.FormattedText() == "Subject\n\nDetails\n\n# Please enter the commit message",
             $"native {mode} paste on a blank first commit-message line starts at document byte zero");
@@ -258,7 +269,7 @@ internal static class FrontendSmokeTests
 
     private static void ExplicitPutAfter(CoreDocument doc, CoreView view)
     {
-        view.ClipboardText = "Subject\n";
+        view.Clipboard.Set("Subject\n");
         view.Command("\"+p");
         Check(doc.FormattedText() == "\nSubject\n# commit guidance", "explicit clipboard p keeps Vim put-after placement");
     }
@@ -266,7 +277,7 @@ internal static class FrontendSmokeTests
     private static void PasteCancelsOperator(CoreDocument doc, CoreView view)
     {
         view.Command("d");
-        view.ClipboardText = "ZZ";
+        view.Clipboard.Set("ZZ");
         view.Paste(true);
         Check(doc.FormattedText() == "ZZabc" && view.Presentation.mode == VIEM_MODE_NORMAL,
             "native paste cancels a pending operator and keeps Normal mode");

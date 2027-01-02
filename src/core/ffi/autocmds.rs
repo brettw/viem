@@ -1,5 +1,5 @@
 //! Native lifecycle event bridge. Autocommands run on the buffer owner and
-//! return ordinary effects; native I/O remains outside this call.
+//! return ordinary effects for the host to apply after this call.
 use super::*;
 
 /// Fire a supported lifecycle event. An empty matched name uses the current
@@ -18,7 +18,7 @@ pub unsafe extern "C" fn viem_core_view_fire_autocmd(
         let regions = [typed_pointer_region(event, event_length)?, typed_pointer_region(matched, matched_length)?,
             typed_pointer_region(out_outcome, 1)?, typed_pointer_region(out_effects, 1)?];
         validate_disjoint_regions(&regions)?;
-        let clipboard = unsafe { read_command_turn_context(context, &regions)? };
+        let (clipboard, _reader) = unsafe { read_command_turn_context(context, &regions)? };
         let event = str::from_utf8(unsafe { input_bytes(event, event_length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
         let matched = str::from_utf8(unsafe { input_bytes(matched, matched_length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
         if !crate::vimscript::autocmd::event_index(event).is_some_and(crate::vimscript::autocmd::is_fired) {
