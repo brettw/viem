@@ -1,3 +1,4 @@
+use super::regional_snapshot::JOIN_MOVES;
 use super::*;
 use crate::layout::{
     compute_layout_job, inspect_layout_provider, install_layout_job, prepare_layout_job,
