@@ -142,7 +142,10 @@ fn ordinary_typing_inside_large_list_keeps_bounded_projection_work() {
     let mut document =
         Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
     let mut commands = CommandInterpreter::new();
-    commands.set_cursor(&document, document.owned_text().find("item 1000").unwrap() + 4);
+    commands.set_cursor(
+        &document,
+        document.owned_text().find("item 1000").unwrap() + 4,
+    );
     commands
         .handle(&mut document, InputEvent::key('i'))
         .unwrap();
@@ -726,11 +729,115 @@ fn opening_beside_headings_without_blank_lines_keeps_new_paragraphs_separate() {
 }
 
 #[test]
+fn list_split_beside_empty_paragraphs_preserves_mixed_endings_with_fixed_work() {
+    use viem_core::command::CommandInterpreter;
+    use viem_core::document::FileFormat;
+
+    let open = |bytes| {
+        Document::from_bytes_with_file_format(
+            bytes,
+            Encoding::Utf8,
+            Format::Markdown,
+            FileFormat::Dos,
+        )
+        .unwrap()
+    };
+    let mut previous = None;
+    for paragraphs in [20, 200] {
+        let source = format!(
+            "Before\r\n\n\r\n\n- first item\r\n- second item\n- third item\r\n\n\r\n\nAfter\r\n\n{}",
+            "unrelated *prose*\n\n".repeat(paragraphs)
+        );
+        let mut doc = open(source.as_bytes().to_vec());
+        let mut commands = CommandInterpreter::new();
+        let at = doc.owned_text().find("second").unwrap() + 3;
+        assert!(commands.set_cursor(&doc, at));
+        commands.handle(&mut doc, InputEvent::key('i')).unwrap();
+        let (result, work) =
+            measure_document_work(|| commands.handle(&mut doc, InputEvent::Key(Key::Enter)));
+        result.unwrap();
+        assert_eq!(work.full_projection_candidates, 0, "{work:?}");
+        assert!(work.regional_projection_candidates > 0, "{work:?}");
+        assert_eq!(work.source_full_materializations, 0, "{work:?}");
+        assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
+        let counts = (
+            work.source_decode_calls,
+            work.source_decoded_bytes,
+            work.projected_formatted_bytes,
+        );
+        if let Some(smaller) = previous {
+            assert_eq!(counts, smaller, "unrelated paragraphs increased split work");
+        }
+        previous = Some(counts);
+
+        let saved = source.replacen("second", "sec\r\n- ond", 1).into_bytes();
+        assert_eq!(doc.source_bytes(), saved);
+        assert_eq!(shape(&doc), shape(&open(saved.clone())));
+        commands
+            .handle(&mut doc, InputEvent::Key(Key::Escape))
+            .unwrap();
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), saved);
+    }
+}
+
+#[test]
+fn changed_guard_paragraphs_fall_back_at_unicode_boundaries() {
+    use viem_core::document::{
+        trace_candidate_strategies, CandidateOutcome, CandidateStrategy, ModelRequest,
+    };
+
+    for (source, range, replacement) in [
+        ("a\n\n*é*", 0..1, "~~~"),
+        ("<img src=\"x\">\n\n  a  ", 13..14, ""),
+        ("  a  \n\n![]()", 6..7, ""),
+    ] {
+        let open = |text: &str| {
+            Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap()
+        };
+        let mut doc = open(source);
+        let mut expected = source.to_owned();
+        expected.replace_range(range.clone(), replacement);
+        let request = ModelRequest::ReplacePhysicalSource {
+            document: doc.id(),
+            revision: doc.revision(),
+            range,
+            replacement: replacement.into(),
+        };
+        let (result, events) = trace_candidate_strategies(|| doc.apply_model_request(request));
+        result.unwrap();
+        assert!(
+            events.iter().any(|event| {
+                event.strategy == CandidateStrategy::IndependentParagraph
+                    && matches!(event.outcome, CandidateOutcome::Declined(_))
+            }),
+            "{events:?}"
+        );
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+        assert_eq!(shape(&doc), shape(&open(&expected)));
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
 fn guarded_structural_edits_stay_regional_and_restore_exact_source() {
     for (label, middle, format, target_offset, keys) in [
         (
             "list split",
             "- first item\n- EDITME second item words\n- third item\n\n",
+            Format::Markdown,
+            3,
+            vec![InputEvent::key('i'), InputEvent::Key(Key::Enter)],
+        ),
+        (
+            "list split beside mixed endings and empty paragraphs",
+            "Before\r\n\n\r\n\n- first item\r\n- EDITME second item\n- third item\r\n\n\r\n\nAfter\r\n\n",
             Format::Markdown,
             3,
             vec![InputEvent::key('i'), InputEvent::Key(Key::Enter)],
@@ -1092,7 +1199,10 @@ fn typing_a_bracket_beside_inert_brackets_stays_literal_despite_the_definition()
     }
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
-    assert!(core.document().owned_text().contains("Before [y] [x] and after."));
+    assert!(core
+        .document()
+        .owned_text()
+        .contains("Before [y] [x] and after."));
     assert!(String::from_utf8_lossy(&core.document().source_bytes())
         .contains("Before `[y]` \\[x\\] and after."));
     reopens_as_displayed(&core, "typed bracket");
@@ -1160,10 +1270,7 @@ fn change_word_in_markdown_keeps_formatted_text_unmaterialized() {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
     });
     result.unwrap();
-    assert_eq!(
-        work.whole_text_copied_bytes(), 0,
-        "{work:?}"
-    );
+    assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
     let saved = String::from_utf8(core.document().source_bytes()).unwrap();
     assert_eq!(saved.matches("Some phrases in").count(), 1);
     assert_eq!(saved.len(), source.len() + 2);

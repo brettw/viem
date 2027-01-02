@@ -503,33 +503,29 @@ impl Document {
             return Ok(self.no_op_prepared());
         }
         validate_source_patches(&mut patches)?;
-        // A source intention has no expected formatted text: the bounded
-        // reprojection is the result, and complete reprojection is the
-        // fallback. A bounded attempt declines every failure. A new BOM
-        // shifts every content offset, so it uses complete reprojection.
+        // A source intention has no expected formatted text. The bounded
+        // reprojection is the result unless it declines the edit. A new BOM
+        // shifts every content offset and requires complete reprojection.
         let added_bom = self.protect_leading_feff(&mut patches)?;
+        let source = apply_source_patches(&self.state().source, &patches)?;
         if !added_bom {
-            if let Attempt::Verified(prepared) =
-                Attempt::regional(self.prepare_table_local_reprojection(&patches))
-                    .record(Strategy::TableLocal)
-            {
-                self.shadow_check_source_candidate(Strategy::TableLocal, &prepared, &patches);
-                return Ok(prepared);
-            }
-            if let Attempt::Verified((prepared, _, _)) =
-                Attempt::regional(self.prepare_independent_paragraph_reprojection(&patches, None))
-                    .record(Strategy::IndependentParagraph)
-            {
-                self.shadow_check_source_candidate(
-                    Strategy::IndependentParagraph,
-                    &prepared,
-                    &patches,
-                );
+            let table = Attempt::regional(self.prepare_table_local_reprojection(&source, &patches))
+                .prepared(Strategy::TableLocal)?;
+            let regional = match table {
+                Some(prepared) => Some((Strategy::TableLocal, prepared)),
+                None => Attempt::regional(
+                    self.prepare_independent_paragraph_reprojection(&source, &patches, None),
+                )
+                .prepared(Strategy::IndependentParagraph)?
+                .map(|(prepared, _, _)| (Strategy::IndependentParagraph, prepared)),
+            };
+            if let Some((strategy, prepared)) = regional {
+                let _ = Attempt::Verified(()).record(strategy);
+                self.shadow_check_source_candidate(strategy, &prepared, &source);
                 return Ok(prepared);
             }
         }
         let _ = Attempt::Verified(()).record(Strategy::Complete);
-        let source = apply_source_patches(&self.state().source, &patches)?;
         let decoded = self.encoding().decode(&source.bytes())?;
         let revision = Revision(self.next_revision);
         let candidate = build_state_from_decoded(
@@ -550,7 +546,7 @@ impl Document {
         &self,
         strategy: Strategy,
         prepared: &PreparedModelTransaction,
-        patches: &[SourcePatch],
+        source: &super::super::source::SourceSnapshot,
     ) {
         let PreparedPublication::State(state) = &prepared.publication else {
             return;
@@ -560,10 +556,9 @@ impl Document {
         }
         let detail = candidate::unobserved(|| -> Option<String> {
             let complete = (|| -> Result<DocumentState, ModelTransactionError> {
-                let source = apply_source_patches(&self.state().source, patches)?;
                 let decoded = self.encoding().decode(&source.bytes())?;
                 Ok(build_state_from_decoded(
-                    source,
+                    source.clone(),
                     decoded,
                     self.format(),
                     self.file_format(),

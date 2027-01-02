@@ -217,6 +217,27 @@ impl<T> Attempt<T> {
         }
     }
 
+    /// Preparation is followed by verification. Record only terminal failures
+    /// here so a successful preparation never counts as a verified candidate.
+    pub(super) fn prepared(
+        self,
+        strategy: CandidateStrategy,
+    ) -> Result<Option<T>, ModelTransactionError> {
+        match self {
+            Self::Verified(value) => Ok(Some(value)),
+            Self::Declined(reason) => {
+                record(strategy, CandidateOutcome::Declined(reason));
+                Ok(None)
+            }
+            Self::Rejected(error) => {
+                if tracing() {
+                    record(strategy, CandidateOutcome::Rejected(error.clone()));
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Record this final outcome of `strategy` in any active trace.
     pub(super) fn record(self, strategy: CandidateStrategy) -> Self {
         if !tracing() {

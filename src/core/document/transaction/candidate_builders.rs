@@ -324,24 +324,18 @@ impl Document {
                 authored_syntax,
             ))
         };
-        match region {
-            Attempt::Verified(region) => {
-                let built = self.build_line_local_candidate(
-                    region,
-                    &source,
-                    revision,
-                    target_text,
-                    text_splice_work,
-                    edits,
-                    source_patches,
-                    authored_syntax,
-                );
-                attempt!(Strategy::LineLocal, Attempt::regional(built));
-            }
-            Attempt::Rejected(error) => return Err(error),
-            declined => {
-                let _ = declined.record(Strategy::LineLocal);
-            }
+        if let Some(region) = region.prepared(Strategy::LineLocal)? {
+            let built = self.build_line_local_candidate(
+                region,
+                &source,
+                revision,
+                target_text,
+                text_splice_work,
+                edits,
+                source_patches,
+                authored_syntax,
+            );
+            attempt!(Strategy::LineLocal, Attempt::regional(built));
         }
 
         // A list split can change loose spacing throughout its bounded
@@ -349,29 +343,21 @@ impl Document {
         // A list proof that cannot cover the edit does not fall back to the
         // independent-paragraph strategy; an unproven list owner does.
         let list = Attempt::regional(self.prepare_list_paragraph_reprojection(
+            &source,
             source_patches,
             target_text,
             edits,
-        ));
+        ))
+        .prepared(Strategy::ListParagraph)?;
         let regional = match list {
-            Attempt::Verified(parts) => Some((Strategy::ListParagraph, parts)),
-            Attempt::Rejected(error) => {
-                let _ = Attempt::<()>::Rejected(error.clone()).record(Strategy::ListParagraph);
-                return Err(error);
-            }
-            declined => {
-                let _ = declined.record(Strategy::ListParagraph);
-                match Attempt::regional(self.prepare_independent_paragraph_reprojection(
-                    source_patches,
-                    Some((edits, target_text)),
-                )) {
-                    Attempt::Verified(parts) => Some((Strategy::IndependentParagraph, parts)),
-                    declined => {
-                        let _ = declined.record(Strategy::IndependentParagraph);
-                        None
-                    }
-                }
-            }
+            Some(parts) => Some((Strategy::ListParagraph, parts)),
+            None => Attempt::regional(self.prepare_independent_paragraph_reprojection(
+                &source,
+                source_patches,
+                Some((edits, target_text)),
+            ))
+            .prepared(Strategy::IndependentParagraph)?
+            .map(|parts| (Strategy::IndependentParagraph, parts)),
         };
         if let Some((strategy, (prepared, old_region, new_region))) = regional {
             attempt!(
@@ -3089,6 +3075,32 @@ pub(super) fn markdown_region_signature(
 mod tests {
     use super::*;
     use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+
+    #[test]
+    fn paragraph_rejection_stops_before_complete_reprojection() {
+        use crate::document::{trace_candidate_strategies, CandidateOutcome, Encoding};
+        let mut doc =
+            Document::from_bytes(b"alpha beta".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        doc.next_projected_block_id = u64::MAX;
+        let history = doc.history_status();
+        let revision = doc.revision();
+        let (result, events) = trace_candidate_strategies(|| doc.insert(5, "\n"));
+        assert_eq!(
+            result,
+            Err(DocumentError::BlockIdentityExhausted),
+            "{events:?}"
+        );
+        let last = events.last().unwrap();
+        assert_eq!(last.strategy, Strategy::IndependentParagraph, "{events:?}");
+        assert!(matches!(last.outcome, CandidateOutcome::Rejected(_)));
+        assert!(!events
+            .iter()
+            .any(|event| event.strategy == Strategy::Complete));
+        assert_eq!(doc.history_status(), history);
+        assert_eq!(doc.revision(), revision);
+        assert_eq!(doc.source_bytes(), b"alpha beta");
+        assert_eq!(doc.owned_text(), "alpha beta");
+    }
 
     #[test]
     fn full_candidate_checks_borrowed_text_and_hard_breaks_across_buffers() {

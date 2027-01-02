@@ -2,30 +2,6 @@
 
 As you complete items, remove them from this file (don’t keep them marked “done” or similar). This file lists only TODO items.
 
-# Save and edit safety
-
-- **Centralize event rollback in the [coordinator](src/core/coordinator.rs).**
-  `publish_atomically` and `handle_without_search_presentation` each manage
-  checkpoints, panics and commit. Share that machinery and replace the two
-  rollback booleans with named outcomes. Classify input, pointer paste and
-  list insertion once for checkpointing, undo grouping and history capture.
-  Separate view rebasing and history restoration from
-  `dispatch_grouped_core_event`. Test layout retries, failed pointer paste
-  with active composition, and a panic midway through a macro in split views.
-  Each completed replay step must survive a later failure.
-
-- **Share Markdown regional parsing and make fallback explicit.**
-  [Paragraph and list reprojection](src/core/document/transaction/markdown_paragraph_projection.rs)
-  both apply patches, decode old and new regions, construct source rows and
-  check inherited styles. Reuse the patched source already available to
-  [the candidate builder](src/core/document/transaction/candidate_builders.rs).
-  Keep separator, EOF and list ownership proofs separate. The independent
-  paragraph attempt currently groups `Rejected` and `Declined` together.
-  Test that only a decline retries and that rejection leaves state intact.
-  Extend [locality tests](tests/all/markdown_local_paragraph_edits.rs) to
-  check work counts and exact undo for list splits near mixed endings and
-  empty paragraphs.
-
 # Duplicate implementations
 
 - **Use one style cascade with optional contribution tracking.**

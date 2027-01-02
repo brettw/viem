@@ -1,5 +1,85 @@
 //! Bounded reprojection for independent prose and guarded structural owners.
+use super::super::{line_endings::NormalizedText, source::SourceSnapshot};
 use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BandKind {
+    Independent,
+    Guarded,
+    List,
+}
+
+struct ParsedBand {
+    old: FormattedDocument,
+    new: FormattedDocument,
+    old_source: Range<usize>,
+    new_source: Range<usize>,
+    source_lines: Range<usize>,
+    source_rows: Vec<Range<usize>>,
+}
+
+impl BandKind {
+    fn check_input(
+        self,
+        normalized: &NormalizedText,
+        range: &Range<usize>,
+        source_len: usize,
+        content_start: usize,
+    ) -> Regional<()> {
+        if self == Self::Independent {
+            // Terminal trivia can become an empty paragraph, including when
+            // a code exit adds the first final ending. A guarded band captures
+            // every source row and owner through EOF; its old semantic match
+            // and unchanged preceding guard prove that no outside owner is
+            // affected. Reparse that complete tail rather than requiring the
+            // final ending to keep its old blank/nonblank role. Unguarded
+            // bodies still need the broader boundary proof.
+            if normalized
+                .endings
+                .last()
+                .is_some_and(|ending| range.end == source_len && ending.source.end == range.end)
+            {
+                return Regional::Declined("an unguarded band ends with the final line ending");
+            }
+            // A newly blank edge row joins the retained separator outside
+            // this band. Its endings must be paired with that separator, not
+            // interpreted as standalone leading/trailing trivia. Retry with
+            // unchanged guard paragraphs so the complete blank run is parsed.
+            if range.start > content_start
+                && normalized.endings.first().is_some_and(|ending| {
+                    normalized.text[..ending.normalized.start]
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t'))
+                })
+                || range.end < source_len
+                    && normalized.endings.last().is_some_and(|ending| {
+                        normalized.text[ending.normalized.end..]
+                            .bytes()
+                            .all(|byte| matches!(byte, b' ' | b'\t'))
+                    })
+            {
+                return Regional::Declined("a blank edge row joins a retained separator");
+            }
+        }
+        let text = &normalized.text;
+        let unsupported_html = match self {
+            Self::Independent => text.contains('<'),
+            Self::Guarded => false,
+            // List edits use passive spans to retain editable empty paragraphs.
+            Self::List => {
+                text.contains('<')
+                    && text
+                        .replace("<span>", "")
+                        .replace("</span>", "")
+                        .contains('<')
+            }
+        };
+        if unsupported_html || super::super::markdown_syntax::source_needs_reference_context(text) {
+            return Regional::Declined("band source has HTML or needs reference definitions");
+        }
+        Regional::Verified(())
+    }
+}
 
 /// Source diffing can describe the same visible result with different deleted
 /// characters. For example, deleting the nonblank tail of "\nlast" code can
@@ -38,6 +118,7 @@ fn matching_requested_edits(
 impl Document {
     pub(super) fn prepare_independent_paragraph_reprojection(
         &self,
+        source: &SourceSnapshot,
         patches: &[SourcePatch],
         expected: Option<(&[TextEdit], &FormattedTextTree)>,
     ) -> Result<
@@ -45,11 +126,11 @@ impl Document {
         ModelTransactionError,
     > {
         if let Regional::Verified(prepared) =
-            self.prepare_paragraph_reprojection(patches, false, expected)?
+            self.prepare_paragraph_reprojection(source, patches, false, expected)?
         {
             return Ok(Regional::Verified(prepared));
         }
-        self.prepare_paragraph_reprojection(patches, true, expected)
+        self.prepare_paragraph_reprojection(source, patches, true, expected)
     }
 
     fn independent_markdown_paragraph(&self, block: &super::super::Block) -> bool {
@@ -322,6 +403,7 @@ impl Document {
 
     fn prepare_paragraph_reprojection(
         &self,
+        source: &SourceSnapshot,
         patches: &[SourcePatch],
         guarded: bool,
         expected: Option<(&[TextEdit], &FormattedTextTree)>,
@@ -442,149 +524,14 @@ impl Document {
                 ));
             }
         }
-        let content = self
-            .projection()
-            .source_range(block_range.clone())
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let first_line = if block_range.start == 0 {
-            0
+        let kind = if guarded {
+            BandKind::Guarded
         } else {
-            self.state()
-                .source_hard_lines
-                .line_at_offset(content.start)
-                .ok_or(DocumentError::AmbiguousProjection)?
+            BandKind::Independent
         };
-        let last_line = self
-            .state()
-            .source_hard_lines
-            .line_at_offset(content.end.saturating_sub(1))
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let trailing = self
-            .state()
-            .source_hard_lines
-            .get(last_line)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let start = if block_range.start == 0 {
-            self.projection().source_content_start()
-        } else {
-            self.state()
-                .source_hard_lines
-                .get(first_line)
-                .ok_or(DocumentError::AmbiguousProjection)?
-                .start
-        };
-        let end = if block_range.end == self.projection().text_tree().byte_len() {
-            self.source_byte_len()
-        } else {
-            self.projection()
-                .source_range(block_range.end..block_range.end + 1)
-                .ok_or(DocumentError::AmbiguousProjection)?
-                .start
-        };
-        let old_source = start..end;
-        if old_source.len() > 32768
-            || patches.iter().any(|patch| {
-                patch.part != SourcePartId::PRIMARY
-                    || patch.range.start < start
-                    || patch.range.end > end
-            })
-        {
-            return Ok(Regional::Declined(
-                "owner source exceeds the regional limit or the patches",
-            ));
-        }
-        let source = apply_source_patches(&self.state().source, patches)?;
-        let new_source = start..rebase_source_boundary(end, patches, Association::AfterInsertion)?;
-        if new_source.len() > 65536 {
-            return Ok(Regional::Declined(
-                "new owner source exceeds the regional limit",
-            ));
-        }
-        let revision = Revision(self.next_revision);
-        let parse = |source: &super::super::source::SourceSnapshot,
-                     range: Range<usize>|
-         -> Result<
-            Regional<(FormattedDocument, Vec<Range<usize>>, usize)>,
-            ModelTransactionError,
-        > {
-            let bytes = source
-                .bytes_in(range.clone())
-                .ok_or(DocumentError::InternalInconsistency)?;
-            let decoded = self.encoding().decode_region(&bytes, range.start)?;
-            let normalized = normalize(&decoded, self.file_format());
-            // Terminal trivia can become an empty paragraph, including when
-            // a code exit adds the first final ending. A guarded band captures
-            // every source row and owner through EOF; its old semantic match
-            // and unchanged preceding guard prove that no outside owner is
-            // affected. Reparse that complete tail rather than requiring the
-            // final ending to keep its old blank/nonblank role. Unguarded
-            // bodies still need the broader boundary proof.
-            if !guarded
-                && normalized.endings.last().is_some_and(|ending| {
-                    range.end == source.len() && ending.source.end == range.end
-                })
-            {
-                return Ok(Regional::Declined(
-                    "an unguarded band ends with the final line ending",
-                ));
-            }
-            // A newly blank edge row joins the retained separator outside
-            // this band. Its endings must be paired with that separator, not
-            // interpreted as standalone leading/trailing trivia. Retry with
-            // unchanged guard paragraphs so the complete blank run is parsed.
-            if !guarded
-                && (range.start > self.projection().source_content_start()
-                    && normalized.endings.first().is_some_and(|ending| {
-                        normalized.text[..ending.normalized.start]
-                            .bytes()
-                            .all(|byte| matches!(byte, b' ' | b'\t'))
-                    })
-                    || range.end < source.len()
-                        && normalized.endings.last().is_some_and(|ending| {
-                            normalized.text[ending.normalized.end..]
-                                .bytes()
-                                .all(|byte| matches!(byte, b' ' | b'\t'))
-                        }))
-            {
-                return Ok(Regional::Declined(
-                    "a blank edge row joins a retained separator",
-                ));
-            }
-            if !guarded && normalized.text.contains('<')
-                || super::super::markdown_syntax::source_needs_reference_context(&normalized.text)
-            {
-                return Ok(Regional::Declined(
-                    "band source has HTML or needs reference definitions",
-                ));
-            }
-            let mut rows = Vec::new();
-            let mut cursor = self
-                .state()
-                .source_hard_lines
-                .get(first_line)
-                .ok_or(DocumentError::InternalInconsistency)?
-                .start;
-            for ending in &normalized.endings {
-                rows.push(cursor..ending.source.end);
-                cursor = ending.source.end;
-            }
-            // Source row records own their ending even though the unedited
-            // paragraph separator remains outside the regional parser input.
-            let trailing_end =
-                rebase_source_boundary(trailing.end, patches, Association::AfterInsertion)?;
-            rows.push(cursor..trailing_end.max(range.end));
-            let projection = super::super::projection::project_band(
-                &normalized,
-                self.format(),
-                revision,
-                range.start,
-                range.end,
-                range.start == self.projection().source_content_start(),
-            );
-            Ok(Regional::Verified((projection, rows, bytes.len())))
-        };
-        let (old_local, _, old_bytes) = proven!(parse(&self.state().source, old_source.clone())?);
-        let (regional, source_rows, new_bytes) = proven!(parse(&source, new_source.clone())?);
+        let band = proven!(self.parse_paragraph_band(kind, &block_range, source, patches)?);
+        let old_local = &band.old;
+        let regional = &band.new;
         // The splice's half-open contributor range deliberately retains an
         // endpoint caret. If a structural owner becomes wholly empty, that
         // old caret can conflict with the new owner's insertion boundary.
@@ -592,30 +539,9 @@ impl Document {
         if guarded && regional.text_tree().byte_len() == 0 {
             return Ok(Regional::Declined("a structural owner becomes empty"));
         }
-        let inherited_styles = self.projection().style_spans_for_region(&block_range);
-        if inherited_styles
-            .iter()
-            .any(|span| span.range.start < block_range.start || block_range.end < span.range.end)
-        {
-            return Ok(Regional::Declined("an inherited style crosses the band"));
-        }
-        let local_styles = inherited_styles
-            .into_iter()
-            .map(|mut span| {
-                span.range =
-                    span.range.start - block_range.start..span.range.end - block_range.start;
-                span
-            })
-            .collect::<Vec<_>>();
         // Standalone parsing must reproduce the owner's complete original
         // semantics. New list/code/HTML owners require their broader grammar.
-        if !self
-            .projection()
-            .text_tree()
-            .range_eq(&block_range, old_local.text_tree())
-            .map_err(DocumentError::FormattedTextStorage)?
-            || old_local.style_span_records() != local_styles
-            || old_local.block_records().len() != run.len()
+        if old_local.block_records().len() != run.len()
             || old_local
                 .block_records()
                 .iter()
@@ -637,52 +563,41 @@ impl Document {
             // Matching the original standalone parse establishes the captured
             // owners' full context, including HTML scopes and list looseness.
             if markdown_region_signature(self.projection(), &block_range)
-                != markdown_region_signature(&old_local, &(0..old_local.text_tree().byte_len()))
+                != markdown_region_signature(old_local, &(0..old_local.text_tree().byte_len()))
             {
                 return Ok(Regional::Declined("guarded owner context differs"));
             }
             for guard in guards {
                 let old = guard.start - block_range.start..guard.end - block_range.start;
-                let new = if guard.start == block_range.start {
-                    old.clone()
+                // A changed owner can absorb the guard or expose markup.
+                // Its old byte length may now land inside a UTF-8 character.
+                let edge = if guard.start == block_range.start {
+                    0
                 } else {
-                    let Some(start) = regional.text_tree().byte_len().checked_sub(guard.len())
-                    else {
-                        return Ok(Regional::Declined("a guard paragraph changed"));
-                    };
-                    start..regional.text_tree().byte_len()
+                    regional.text_tree().byte_len()
                 };
-                if old_local
-                    .text_tree()
-                    .slice(old.clone())
-                    .map_err(DocumentError::FormattedTextStorage)?
-                    != regional
+                let Some(block) = regional.blocks_for_region(&(edge..edge)).into_iter().next()
+                else {
+                    return Ok(Regional::Declined("a guard paragraph disappeared"));
+                };
+                let new = &block.range;
+                if old.len() != new.len()
+                    || old_local
                         .text_tree()
-                        .slice(new.clone())
+                        .slice(old.clone())
                         .map_err(DocumentError::FormattedTextStorage)?
-                    || markdown_region_signature(&old_local, &old)
-                        != markdown_region_signature(&regional, &new)
+                        != regional
+                            .text_tree()
+                            .slice(new.clone())
+                            .map_err(DocumentError::FormattedTextStorage)?
+                    || markdown_region_signature(old_local, &old)
+                        != markdown_region_signature(regional, new)
                 {
                     return Ok(Regional::Declined("a guard paragraph changed"));
                 }
             }
         }
-        self.publish_regional_paragraph(
-            old_local,
-            regional,
-            source_rows,
-            patches,
-            expected,
-            block_range,
-            revision,
-            old_source,
-            new_source,
-            source,
-            first_line,
-            last_line,
-            end,
-            old_bytes + new_bytes,
-        )
+        self.publish_regional_paragraph(band, block_range, source, patches, expected)
     }
 
     /// Reparse a complete list when its paragraph topology changes.
@@ -692,6 +607,7 @@ impl Document {
     /// document content to be parsed by falling back at an arbitrary size cap.
     pub(super) fn prepare_list_paragraph_reprojection(
         &self,
+        source: &SourceSnapshot,
         patches: &[SourcePatch],
         target_text: &FormattedTextTree,
         expected_edits: &[TextEdit],
@@ -793,124 +709,14 @@ impl Document {
                 ));
             }
         }
-        let content = self
-            .projection()
-            .source_range(block_range.clone())
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let first_line = self
-            .state()
-            .source_hard_lines
-            .line_at_offset(content.start)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let last_line = self
-            .state()
-            .source_hard_lines
-            .line_at_offset(content.end.saturating_sub(1))
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let trailing = self
-            .state()
-            .source_hard_lines
-            .get(last_line)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let start = self
-            .state()
-            .source_hard_lines
-            .get(first_line)
-            .ok_or(DocumentError::AmbiguousProjection)?
-            .start;
-        let end = if block_range.end == self.projection().text_tree().byte_len() {
-            self.source_byte_len()
-        } else {
-            self.projection()
-                .source_range(block_range.end..block_range.end + 1)
-                .ok_or(DocumentError::AmbiguousProjection)?
-                .start
-        };
-        let old_source = start..end;
-        if patches.iter().any(|patch| {
-            patch.part != SourcePartId::PRIMARY
-                || patch.range.start < start
-                || patch.range.end > end
-        }) || self.markdown_range_has_references(&block_range)
-        {
-            return Ok(Regional::Declined(
-                "patches extend beyond the list or need references",
-            ));
+        if self.markdown_range_has_references(&block_range) {
+            return Ok(Regional::Declined("list needs references"));
         }
-        let source = apply_source_patches(&self.state().source, patches)?;
-        let new_source = start..rebase_source_boundary(end, patches, Association::AfterInsertion)?;
-        let revision = Revision(self.next_revision);
-        let parse = |source: &super::super::source::SourceSnapshot,
-                     range: Range<usize>|
-         -> Result<
-            Regional<(FormattedDocument, Vec<Range<usize>>, usize)>,
-            ModelTransactionError,
-        > {
-            let bytes = source
-                .bytes_in(range.clone())
-                .ok_or(DocumentError::InternalInconsistency)?;
-            let decoded = self.encoding().decode_region(&bytes, range.start)?;
-            let normalized = normalize(&decoded, self.file_format());
-            // The authoring transaction uses an empty passive span to retain
-            // an editable empty paragraph. Other HTML/reference grammar may
-            // depend on source outside this complete list and stays excluded.
-            if normalized
-                .text
-                .replace("<span>", "")
-                .replace("</span>", "")
-                .contains('<')
-                || super::super::markdown_syntax::source_needs_reference_context(&normalized.text)
-            {
-                return Ok(Regional::Declined(
-                    "list source has HTML or needs reference definitions",
-                ));
-            }
-            let mut rows = Vec::new();
-            let mut cursor = range.start;
-            for ending in &normalized.endings {
-                rows.push(cursor..ending.source.end);
-                cursor = ending.source.end;
-            }
-            let trailing_end =
-                rebase_source_boundary(trailing.end, patches, Association::AfterInsertion)?;
-            // A complete list at EOF also owns terminal trivia and its empty
-            // final source row. Include that row in the same replacement so
-            // inserting a paragraph preserves final-terminator ownership.
-            rows.push(cursor..trailing_end.max(range.end));
-            let projection = super::super::projection::project_band(
-                &normalized,
-                self.format(),
-                revision,
-                range.start,
-                range.end,
-                range.start == self.projection().source_content_start(),
-            );
-            Ok(Regional::Verified((projection, rows, bytes.len())))
-        };
-        let (old_local, _, old_bytes) = proven!(parse(&self.state().source, old_source.clone())?);
-        let (regional, source_rows, new_bytes) = proven!(parse(&source, new_source.clone())?);
-        let inherited_styles = self.projection().style_spans_for_region(&block_range);
-        if inherited_styles
-            .iter()
-            .any(|span| span.range.start < block_range.start || block_range.end < span.range.end)
-        {
-            return Ok(Regional::Declined("an inherited style crosses the list"));
-        }
-        let local_styles = inherited_styles
-            .into_iter()
-            .map(|mut span| {
-                span.range =
-                    span.range.start - block_range.start..span.range.end - block_range.start;
-                span
-            })
-            .collect::<Vec<_>>();
-        if !self
-            .projection()
-            .text_tree()
-            .range_eq(&block_range, old_local.text_tree())
-            .map_err(DocumentError::FormattedTextStorage)?
-            || old_local.style_span_records() != local_styles
-            || old_local.block_records().len() != run.len()
+        let band =
+            proven!(self.parse_paragraph_band(BandKind::List, &block_range, source, patches)?);
+        let old_local = &band.old;
+        let regional = &band.new;
+        if old_local.block_records().len() != run.len()
             || old_local
                 .block_records()
                 .iter()
@@ -1043,51 +849,180 @@ impl Document {
                 .map(item_kind)
                 .collect::<Vec<_>>()
         };
-        if item_kinds(&old_local) != item_kinds(&regional) {
+        if item_kinds(old_local) != item_kinds(regional) {
             return Ok(Regional::Declined("list item kinds changed"));
         }
         self.publish_regional_paragraph(
-            old_local,
-            regional,
-            source_rows,
+            band,
+            block_range,
+            source,
             patches,
             Some((expected_edits, target_text)),
-            block_range,
-            revision,
+        )
+    }
+
+    /// Parse the original owner to prove its context, then parse its replacement.
+    /// Only the replacement needs source rows for the persistent line index.
+    fn parse_paragraph_band(
+        &self,
+        kind: BandKind,
+        block_range: &Range<usize>,
+        source: &SourceSnapshot,
+        patches: &[SourcePatch],
+    ) -> Result<Regional<ParsedBand>, ModelTransactionError> {
+        let starts_document = block_range.start == 0 && kind != BandKind::List;
+        let content = self
+            .projection()
+            .source_range(block_range.clone())
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let first_line = if starts_document {
+            0
+        } else {
+            self.state()
+                .source_hard_lines
+                .line_at_offset(content.start)
+                .ok_or(DocumentError::AmbiguousProjection)?
+        };
+        let last_line = self
+            .state()
+            .source_hard_lines
+            .line_at_offset(content.end.saturating_sub(1))
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let trailing = self
+            .state()
+            .source_hard_lines
+            .get(last_line)
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let start = if starts_document {
+            self.projection().source_content_start()
+        } else {
+            self.state()
+                .source_hard_lines
+                .get(first_line)
+                .ok_or(DocumentError::AmbiguousProjection)?
+                .start
+        };
+        let end = if block_range.end == self.projection().text_tree().byte_len() {
+            self.source_byte_len()
+        } else {
+            self.projection()
+                .source_range(block_range.end..block_range.end + 1)
+                .ok_or(DocumentError::AmbiguousProjection)?
+                .start
+        };
+        let old_source = start..end;
+        if patches.iter().any(|patch| {
+            patch.part != SourcePartId::PRIMARY
+                || patch.range.start < start
+                || patch.range.end > end
+        }) {
+            return Ok(Regional::Declined("patches extend beyond the band"));
+        }
+        let new_source = start..rebase_source_boundary(end, patches, Association::AfterInsertion)?;
+        if kind != BandKind::List && (old_source.len() > 32768 || new_source.len() > 65536) {
+            return Ok(Regional::Declined(
+                "owner source exceeds the regional limit",
+            ));
+        }
+        let content_start = self.projection().source_content_start();
+        let parse = |snapshot: &SourceSnapshot,
+                     range: &Range<usize>|
+         -> Result<
+            Regional<(FormattedDocument, NormalizedText)>,
+            ModelTransactionError,
+        > {
+            let bytes = snapshot
+                .bytes_in(range.clone())
+                .ok_or(DocumentError::InternalInconsistency)?;
+            let decoded = self.encoding().decode_region(&bytes, range.start)?;
+            let normalized = normalize(&decoded, self.file_format());
+            proven!(kind.check_input(&normalized, range, snapshot.len(), content_start));
+            let projection = super::super::projection::project_band(
+                &normalized,
+                self.format(),
+                Revision(self.next_revision),
+                range.start,
+                range.end,
+                range.start == content_start,
+            );
+            Ok(Regional::Verified((projection, normalized)))
+        };
+        let (old, _) = proven!(parse(&self.state().source, &old_source)?);
+        let mut local_styles = self.projection().style_spans_for_region(block_range);
+        for span in &mut local_styles {
+            if span.range.start < block_range.start || block_range.end < span.range.end {
+                return Ok(Regional::Declined("an inherited style crosses the band"));
+            }
+            span.range.start -= block_range.start;
+            span.range.end -= block_range.start;
+        }
+        if !self
+            .projection()
+            .text_tree()
+            .range_eq(block_range, old.text_tree())
+            .map_err(DocumentError::FormattedTextStorage)?
+            || old.style_span_records() != local_styles
+        {
+            return Ok(Regional::Declined(
+                "standalone text or styles differ from the document",
+            ));
+        }
+        let (new, normalized) = proven!(parse(source, &new_source)?);
+        let mut source_rows = Vec::with_capacity(normalized.endings.len() + 1);
+        let mut cursor = self
+            .state()
+            .source_hard_lines
+            .get(first_line)
+            .ok_or(DocumentError::InternalInconsistency)?
+            .start;
+        for ending in normalized.endings {
+            source_rows.push(cursor..ending.source.end);
+            cursor = ending.source.end;
+        }
+        // Source rows own the retained separator. At EOF also replace the
+        // terminal row, even when the last visible block ends before it.
+        let trailing_end =
+            rebase_source_boundary(trailing.end, patches, Association::AfterInsertion)?;
+        source_rows.push(cursor..trailing_end.max(new_source.end));
+        let line_end = if end == self.source_byte_len() {
+            self.state().source_hard_lines.len()
+        } else {
+            last_line + 1
+        };
+        Ok(Regional::Verified(ParsedBand {
+            old,
+            new,
             old_source,
             new_source,
-            source,
-            first_line,
-            last_line,
-            end,
-            old_bytes + new_bytes,
-        )
+            source_lines: first_line..line_end,
+            source_rows,
+        }))
     }
 
     /// Publish a verified regional paragraph or list reprojection: translate
     /// its local edits, splice the projection and source rows, and prepare
     /// the transaction.
-    #[allow(clippy::too_many_arguments)]
     fn publish_regional_paragraph(
         &self,
-        old_local: FormattedDocument,
-        regional: FormattedDocument,
-        source_rows: Vec<Range<usize>>,
+        band: ParsedBand,
+        block_range: Range<usize>,
+        source: &SourceSnapshot,
         patches: &[SourcePatch],
         expected: Option<(&[TextEdit], &FormattedTextTree)>,
-        block_range: Range<usize>,
-        revision: Revision,
-        old_source: Range<usize>,
-        new_source: Range<usize>,
-        source: super::super::source::SourceSnapshot,
-        first_line: usize,
-        last_line: usize,
-        end: usize,
-        parsed_bytes: usize,
     ) -> Result<
         Regional<(PreparedModelTransaction, Range<usize>, Range<usize>)>,
         ModelTransactionError,
     > {
+        let ParsedBand {
+            old: old_local,
+            new: regional,
+            old_source,
+            new_source,
+            source_lines,
+            source_rows,
+        } = band;
+        let revision = Revision(self.next_revision);
+        let parsed_bytes = old_source.len() + new_source.len();
         let edits = source_backed_reprojection_edits_with_patches(&old_local, &regional, patches)
             .into_iter()
             .map(|edit| {
@@ -1151,14 +1086,7 @@ impl Document {
         let (source_hard_lines, source_work) = self
             .state()
             .source_hard_lines
-            .replace_ranges_with_stats(
-                first_line..if end == self.source_byte_len() {
-                    self.state().source_hard_lines.len()
-                } else {
-                    last_line + 1
-                },
-                &source_rows,
-            )
+            .replace_ranges_with_stats(source_lines, &source_rows)
             .ok_or(DocumentError::InternalInconsistency)?;
         if source_hard_lines.source_end() != source.len() {
             return Ok(Regional::Declined(
@@ -1180,7 +1108,7 @@ impl Document {
             .collect::<Result<Vec<_>, _>>()?;
         let state = self
             .state()
-            .successor(revision, source, projection, source_hard_lines);
+            .successor(revision, source.clone(), projection, source_hard_lines);
         Ok(Regional::Verified((
             self.prepared(
                 revision,
@@ -1216,18 +1144,42 @@ mod tests {
     use crate::document::Encoding;
 
     #[test]
+    fn paragraph_decline_allows_complete_reprojection_of_a_reference_definition() {
+        use crate::document::{trace_candidate_strategies, CandidateOutcome};
+        let text = "[a][id]\n\n[id]: /one";
+        let doc = Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+            .unwrap();
+        let patch = SourcePatch::primary(text.len() - 3..text.len(), b"two".to_vec());
+        let (result, events) =
+            trace_candidate_strategies(|| doc.prepare_reprojected_source_patches(vec![patch]));
+        result.unwrap();
+        let mut attempts = events.iter().rev();
+        let complete = attempts.next().unwrap();
+        assert_eq!(complete.strategy, Strategy::Complete, "{events:?}");
+        assert_eq!(complete.outcome, CandidateOutcome::Verified);
+        let declined = attempts.next().unwrap();
+        assert_eq!(declined.strategy, Strategy::IndependentParagraph);
+        assert!(matches!(declined.outcome, CandidateOutcome::Declined(_)));
+    }
+
+    #[test]
     fn list_reprojection_rejects_markup_that_hides_requested_literal_text() {
         let document =
             Document::from_bytes(b"- a".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         let target = FormattedTextTree::try_from_text("a **b**").unwrap();
+        let patches = [SourcePatch::primary(3..3, b" **b**".to_vec())];
+        let source = apply_source_patches(&document.state().source, &patches).unwrap();
         let result = document.prepare_list_paragraph_reprojection(
-            &[SourcePatch::primary(3..3, b" **b**".to_vec())],
+            &source,
+            &patches,
             &target,
             &[TextEdit::new(1..1, " **b**")],
         );
         assert!(matches!(
             Attempt::regional(result),
-            Attempt::Rejected(ModelTransactionError::Document(DocumentError::VerificationFailed))
+            Attempt::Rejected(ModelTransactionError::Document(
+                DocumentError::VerificationFailed
+            ))
         ));
     }
 }

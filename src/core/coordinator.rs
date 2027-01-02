@@ -46,6 +46,10 @@ pub(crate) use registers::FileMarkTarget;
 mod formatting;
 mod formatting_actions;
 mod input_layout;
+mod input_publication;
+use input_publication::Publication;
+mod input;
+use input::EditingInput;
 mod prelayout;
 pub use formatting_actions::{FormattingAction, FormattingActionSet, FormattingActions};
 mod tables;
@@ -1086,29 +1090,6 @@ struct OpenGroupRestoration {
 struct ParkedEditGroup {
     owner: ViewId,
     restoration: Option<OpenGroupRestoration>,
-}
-
-/// Only model/controller state participates in input publication. Layout
-/// snapshots remain disposable, and no document-sized layout cache is cloned.
-struct InputPublicationCheckpoint {
-    document: crate::document::DocumentCommandCheckpoint,
-    buffer_commands: BufferCommandState,
-    views: BTreeMap<ViewId, InputViewCheckpoint>,
-    edit_group_owner: Option<ViewId>,
-    edit_group_restoration: Option<OpenGroupRestoration>,
-    style_edit_group: Option<OpenStyleEditGroup>,
-    replay_undo_floor: Option<usize>,
-    queued_replay: Option<ReplayPlan>,
-}
-
-struct InputViewCheckpoint {
-    commands: CommandInterpreter,
-    composition: Option<CompositionSession>,
-    completion: Option<crate::command::completion::CompletionSession>,
-    viewport_anchor: Option<ViewportTextAnchor>,
-    viewport_left: f32,
-    viewport_top: f32,
-    wrap: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -6635,140 +6616,6 @@ impl<P: TextMeasurementProvider> Core<P> {
         })
     }
 
-    fn begin_input_publication(&mut self) -> InputPublicationCheckpoint {
-        InputPublicationCheckpoint {
-            document: self.document.begin_command_checkpoint(),
-            buffer_commands: self.buffer_commands.clone(),
-            views: self
-                .views
-                .iter()
-                .map(|(id, view)| {
-                    (
-                        *id,
-                        InputViewCheckpoint {
-                            commands: view.commands.clone(),
-                            composition: view.composition.clone(),
-                            completion: view.completion.clone(),
-                            viewport_anchor: view.viewport_anchor,
-                            viewport_left: view.layout.viewport_left(),
-                            viewport_top: view.layout.viewport_top(),
-                            wrap: view.layout.wrap(),
-                        },
-                    )
-                })
-                .collect(),
-            edit_group_owner: self.edit_group_owner,
-            edit_group_restoration: self.edit_group_restoration.clone(),
-            style_edit_group: self.style_edit_group.clone(),
-            replay_undo_floor: self.replay_undo_floor,
-            queued_replay: self.queued_replay.clone(),
-        }
-    }
-
-    #[cfg(test)]
-    fn inject_input_panic(&mut self, event: &CoreEvent, stage: InputPanicStage) {
-        if !matches!((event, self.input_panic.as_ref()),
-            (CoreEvent::Input(input), Some((expected, requested))) if input == expected && stage == *requested)
-        {
-            return;
-        }
-        self.input_panic = None;
-        if stage == InputPanicStage::AfterNestedCommand {
-            let _abandoned = self.document.begin_command_checkpoint();
-            self.document.insert(0, "abandoned").unwrap();
-        }
-        panic!("injected input publication panic at {stage:?}");
-    }
-
-    /// Run a native event that commits before it finishes publishing view and
-    /// history state. A later failure must not leave a half-applied edit or
-    /// undo, so it rolls back to a checkpoint exactly like failed input.
-    fn publish_atomically(
-        &mut self,
-        view_id: ViewId,
-        publish: impl FnOnce(&mut Self) -> Result<CoreOutcome, CoreError>,
-    ) -> Result<CoreOutcome, CoreError> {
-        let checkpoint = self.begin_input_publication();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| publish(self)))
-            .unwrap_or(Err(CoreError::InputPanic));
-        match &result {
-            Ok(_) => self.document.commit_command_checkpoint(checkpoint.document),
-            Err(error) => self.rollback_input_publication(
-                view_id,
-                checkpoint,
-                true,
-                *error == CoreError::InputPanic,
-            ),
-        }
-        result
-    }
-
-    fn rollback_input_publication(
-        &mut self,
-        invoking: ViewId,
-        checkpoint: InputPublicationCheckpoint,
-        failed: bool,
-        interrupted: bool,
-    ) {
-        if interrupted {
-            self.document
-                .rollback_interrupted_command_checkpoint(checkpoint.document);
-        } else {
-            self.document
-                .rollback_command_checkpoint(checkpoint.document);
-        }
-        self.buffer_commands = checkpoint.buffer_commands;
-        self.edit_group_owner = checkpoint.edit_group_owner;
-        self.edit_group_restoration = checkpoint.edit_group_restoration;
-        self.style_edit_group = checkpoint.style_edit_group;
-        self.replay_undo_floor = checkpoint.replay_undo_floor;
-        self.queued_replay = checkpoint.queued_replay;
-        for (id, saved) in checkpoint.views {
-            let view = self
-                .views
-                .get_mut(&id)
-                .expect("input does not detach views");
-            if id == invoking && !interrupted {
-                if failed {
-                    view.commands.restore_failed_command(saved.commands);
-                } else {
-                    view.commands
-                        .restore_pending_layout_checkpoint(&saved.commands);
-                }
-            } else {
-                view.commands = saved.commands;
-            }
-            view.composition = saved.composition;
-            view.completion = saved.completion;
-            view.viewport_anchor = saved.viewport_anchor;
-            view.layout.set_wrap(saved.wrap);
-            view.layout
-                .set_viewport_top(saved.viewport_top)
-                .expect("captured finite viewport");
-            view.layout
-                .set_viewport_left(saved.viewport_left)
-                .expect("captured finite viewport");
-            // NeedsMoreLayout rolls back an uncommitted input while retaining
-            // its unchanged geometry. Keep validated wrap checkpoints so a
-            // retry can continue locally; failed-edit revisions or restored
-            // configuration changes still retire incompatible checkpoints.
-            if interrupted {
-                cancel_active_layout_work(view);
-                view.composition_layout = None;
-                view.layout.discard_tentative_publication();
-                view.engine.clear_caches();
-                view.long_line_checkpoints = LongLineCheckpointCache::default();
-            } else {
-                let requirements = inspect_layout_provider(&view.engine);
-                view.long_line_checkpoints.discard_stale(
-                    &self.document,
-                    &view.layout,
-                    requirements,
-                );
-            }
-        }
-    }
-
     pub fn handle(&mut self, view_id: ViewId, event: CoreEvent) -> Result<CoreOutcome, CoreError> {
         self.focus_view(view_id);
         self.with_view_focus(view_id, |core| core.handle_focused(view_id, event))
@@ -6825,7 +6672,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             &event,
             CoreEvent::SetListStyle { .. } | CoreEvent::ToggleCheckbox { .. }
         ) {
-            self.publish_atomically(view_id, |core| {
+            self.publish_atomically(view_id, Publication::Native, |core| {
                 core.handle_without_search_presentation(view_id, event)
             })
         } else {
@@ -7215,7 +7062,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 return self.go_to_line(view_id, document, revision, line);
             }
             CoreEvent::NavigateHistory(navigation) => {
-                return self.publish_atomically(view_id, |core| {
+                return self.publish_atomically(view_id, Publication::Native, |core| {
                     core.navigate_history(view_id, navigation)
                 });
             }
@@ -7259,7 +7106,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 revision,
                 intent,
             } => {
-                return self.publish_atomically(view_id, |core| {
+                return self.publish_atomically(view_id, Publication::Native, |core| {
                     core.apply_table_edit(view_id, document, revision, intent)
                 });
             }
@@ -7280,7 +7127,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 );
             }
             CoreEvent::TableSelectionEdit { expected, action } => {
-                return self.publish_atomically(view_id, |core| {
+                return self.publish_atomically(view_id, Publication::Native, |core| {
                     core.apply_table_selection_edit(view_id, expected, action)
                 });
             }
@@ -7592,61 +7439,28 @@ impl<P: TextMeasurementProvider> Core<P> {
                 return Ok(continued);
             }
         }
-        let mut emitted_replay = None;
-        let pointer_paste = matches!(&event, CoreEvent::PasteAtPointer { .. });
-        let checkpoint = (pointer_paste
-            || matches!(
-                &event,
-                CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }
-            ))
-        .then(|| self.begin_input_publication());
-        let mut result = if checkpoint.is_some() {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                #[cfg(test)]
-                let panic_event = event.clone();
-                #[cfg(test)]
-                self.inject_input_panic(&panic_event, InputPanicStage::BeforeDispatch);
-                let result = self.dispatch_core_event(
-                    view_id,
-                    event,
-                    &clipboard_context,
-                    &mut emitted_replay,
-                );
-                #[cfg(test)]
-                self.inject_input_panic(&panic_event, InputPanicStage::AfterDispatch);
-                #[cfg(test)]
-                self.inject_input_panic(&panic_event, InputPanicStage::AfterNestedCommand);
-                result
-            }))
-            .unwrap_or(Err(CoreError::InputPanic))
-        } else {
-            self.dispatch_core_event(view_id, event, &clipboard_context, &mut emitted_replay)
+        // Only these inputs participate in command undo groups and replay.
+        let input = match event {
+            CoreEvent::Input(input) => EditingInput::Command(input),
+            CoreEvent::InsertListParagraph { .. } => EditingInput::ListParagraph,
+            CoreEvent::PasteAtPointer {
+                offset,
+                affinity,
+                clipboard,
+                ..
+            } => EditingInput::PointerPaste {
+                point: (offset, affinity),
+                clipboard,
+            },
+            event => return self.dispatch_view_event(view_id, event),
         };
-        if let Some(checkpoint) = checkpoint {
-            match &mut result {
-                Ok(outcome)
-                    if outcome.command.as_ref().is_some_and(|command| {
-                        matches!(command.status, CommandStatus::NeedsMoreLayout(_))
-                            || pointer_paste
-                                && (command.status != CommandStatus::Complete
-                                    || !command.cursor_moved)
-                    }) =>
-                {
-                    self.rollback_input_publication(view_id, checkpoint, false, false);
-                    if pointer_paste {
-                        outcome.composition_changes.clear();
-                    }
-                }
-                Ok(_) => self.document.commit_command_checkpoint(checkpoint.document),
-                Err(error) => self.rollback_input_publication(
-                    view_id,
-                    checkpoint,
-                    !pointer_paste,
-                    *error == CoreError::InputPanic,
-                ),
-            }
-        }
-        let outcome = result?;
+        let mut emitted_replay = None;
+        let outcome = self.dispatch_input(
+            view_id,
+            input,
+            clipboard_context.as_ref(),
+            &mut emitted_replay,
+        )?;
         let Some(plan) = emitted_replay else {
             return Ok(outcome);
         };
@@ -7680,88 +7494,12 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.run_compound_replay(view_id, clipboard_context, outcome, plan)
     }
 
-    /// One event remains tentative through controller rebasing and history
-    /// restoration capture. Compound replay calls this boundary for each event,
-    /// so an error never discards the successful prefix of a macro.
-    fn dispatch_core_event(
+    fn dispatch_view_event(
         &mut self,
         view_id: ViewId,
         event: CoreEvent,
-        clipboard_context: &Option<ClipboardCommandContext>,
-        emitted_replay: &mut Option<ReplayPlan>,
     ) -> Result<CoreOutcome, CoreError> {
-        if matches!(&event, CoreEvent::PasteAtPointer { .. }) {
-            self.finalize_style_edit_group()?;
-        }
-        let parked = if matches!(
-            &event,
-            CoreEvent::Input(_)
-                | CoreEvent::InsertListParagraph { .. }
-                | CoreEvent::PasteAtPointer { .. }
-        ) {
-            self.install_buffer_commands(view_id);
-            self.prepare_input_edit_group(view_id)
-        } else {
-            None
-        };
-        let result =
-            self.dispatch_grouped_core_event(view_id, event, clipboard_context, emitted_replay);
-        // A failed event is rolled back to its checkpoint afterwards, which
-        // restores the parked unit's open state either way.
-        self.restore_parked_edit_group(parked);
-        result
-    }
-
-    fn dispatch_grouped_core_event(
-        &mut self,
-        view_id: ViewId,
-        event: CoreEvent,
-        clipboard_context: &Option<ClipboardCommandContext>,
-        emitted_replay: &mut Option<ReplayPlan>,
-    ) -> Result<CoreOutcome, CoreError> {
-        let changes_text = matches!(
-            &event,
-            CoreEvent::Input(_)
-                | CoreEvent::InsertListParagraph { .. }
-                | CoreEvent::PasteAtPointer { .. }
-        );
-        let history_before = changes_text.then(|| self.document.history_status().current);
-        let edit_group_depth_before = self.document.edit_group_depth();
-        let edit_group_generation_before = self.document.edit_group_generation();
-        let active_position_state = if changes_text {
-            let view = self
-                .views
-                .get(&view_id)
-                .expect("view existence checked above");
-            Some((
-                view.commands.clone(),
-                view.commands.capture_position_anchors(&self.document)?,
-            ))
-        } else {
-            None
-        };
-        let invoking_restoration_before =
-            active_position_state.as_ref().map(|(commands, anchors)| {
-                commands
-                    .substitute_confirmation_history(&self.document)
-                    .cloned()
-                    .unwrap_or_else(|| anchors.history_snapshot())
-            });
-        let inactive_positions = if changes_text {
-            let others = self
-                .views
-                .keys()
-                .copied()
-                .filter(|id| *id != view_id)
-                .collect::<Vec<_>>();
-            self.capture_view_anchors(
-                others.into_iter(),
-                CommandInterpreter::capture_position_anchors,
-            )?
-        } else {
-            Vec::new()
-        };
-        let outcome: Result<CoreOutcome, CoreError> = match event {
+        match event {
             CoreEvent::ReadFile { .. } => unreachable!("read completion handled before dispatch"),
             CoreEvent::EditCommandLine(_) => {
                 unreachable!("prompt edits handled before document/layout dispatch")
@@ -8085,703 +7823,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                     ..CoreOutcome::default()
                 })
             }
-            event @ (CoreEvent::Input(_)
+            CoreEvent::Input(_)
             | CoreEvent::InsertListParagraph { .. }
-            | CoreEvent::PasteAtPointer { .. }) => {
-                let (input, pointer_paste) = match event {
-                    CoreEvent::Input(input) => (Some(input), None),
-                    CoreEvent::PasteAtPointer {
-                        offset,
-                        affinity,
-                        clipboard,
-                        ..
-                    } => (None, Some(((offset, affinity), clipboard))),
-                    _ => (None, None),
-                };
-                let mut composition_changes = Vec::new();
-                if pointer_paste.is_some() {
-                    self.discard_completion(view_id);
-                    if self.views[&view_id].composition.is_some() {
-                        composition_changes = self
-                            .handle_composition_event(view_id, CompositionEvent::Cancel)?
-                            .composition_changes;
-                    }
-                }
-                let was_visual_block = self.views[&view_id]
-                    .commands
-                    .active_visual_block_endpoint_offsets()
-                    .is_some();
-                let (requires_layout, layout_intent, target_geometry_only) = {
-                    let target_view = self
-                        .views
-                        .get(&view_id)
-                        .expect("view existence checked above");
-                    let requires_layout =
-                        input.as_ref().is_some_and(|input| {
-                            target_view.commands.requires_layout_for_input(
-                                &self.document,
-                                input,
-                                clipboard_context.as_ref(),
-                            )
-                        }) || pointer_paste.as_ref().is_some_and(|(_, clipboard)| {
-                            target_view
-                                .commands
-                                .pointer_paste_requires_layout(&self.document, clipboard)
-                        });
-                    let intent = if pointer_paste.is_some()
-                        || input.as_ref().is_some_and(|input| {
-                            target_view.commands.layout_input_preserves_viewport(input)
-                        }) {
-                        ImmediateLayoutIntent::PreserveViewport
-                    } else {
-                        ImmediateLayoutIntent::RevealCaret
-                    };
-                    (
-                        requires_layout,
-                        intent,
-                        input.as_ref().is_some_and(|input| {
-                            target_view.commands.is_ex_address_layout_input(input)
-                                || target_view
-                                    .commands
-                                    .is_counted_viewport_alignment_input(input)
-                        }),
-                    )
-                };
-                let layout_is_stale = if requires_layout {
-                    self.ensure_command_layout(view_id, layout_intent, target_geometry_only)?
-                } else {
-                    false
-                };
-                self.retire_syntax_baseline_anchors();
-                let target_view = self
-                    .views
-                    .get_mut(&view_id)
-                    .expect("view existence checked above");
-                update_viewport_anchor(&self.document, target_view);
-                if pointer_paste.is_some()
-                    || matches!(
-                        input,
-                        Some(InputEvent::Key(
-                            crate::command::Key::PasteClipboard
-                                | crate::command::Key::PasteClipboardMatchingStyle
-                        ))
-                    )
-                {
-                    if let Some(viewport) = &mut target_view.viewport_anchor {
-                        // A paste at the first visible boundary should grow
-                        // down the page, like incremental typing. Other views
-                        // still follow their existing text after insertion.
-                        viewport.anchor = self.document.text_anchor(
-                            self.document.text_point(viewport.anchor.offset())?,
-                            Association::BeforeInsertion,
-                            viewport.anchor.affinity(),
-                            viewport.anchor.deletion_recovery(),
-                        )?;
-                    }
-                }
-                let before = self.document.revision();
-                let old_viewport_top = target_view.layout.viewport_top();
-                let (command_result, committed_position_map) =
-                    self.document
-                        .capture_position_maps(|document| -> Result<_, CoreError> {
-                            let mut context = if requires_layout {
-                                let snapshot = target_view
-                                    .layout
-                                    .snapshot()
-                                    .expect("required layout was just made exact");
-                                let viewport = Viewport::new(
-                                    target_view.layout.viewport_top(),
-                                    target_view.layout.height(),
-                                )?;
-                                Some(
-                                    LayoutCommandContext::new(
-                                        snapshot,
-                                        target_view.layout.wrap(),
-                                        viewport,
-                                    )
-                                    .with_viewport_left(target_view.layout.viewport_left()),
-                                )
-                            } else {
-                                None
-                            };
-                            let step = if let Some(input) = input {
-                                target_view.commands.handle_for_core(
-                                    document,
-                                    input,
-                                    context.as_mut(),
-                                    clipboard_context.as_ref(),
-                                )?
-                            } else if let Some((point, clipboard)) = &pointer_paste {
-                                target_view.commands.paste_at_pointer_for_core(
-                                    document,
-                                    context.as_ref(),
-                                    *point,
-                                    clipboard,
-                                )?
-                            } else {
-                                target_view
-                                    .commands
-                                    .insert_list_paragraph_for_core(document)?
-                            };
-                            Ok(match context {
-                                Some(context) => (
-                                    step,
-                                    context.viewport().top,
-                                    context.viewport_command(),
-                                    context.requested_viewport_left(),
-                                ),
-                                None => (step, old_viewport_top, false, None),
-                            })
-                        });
-                // Always finish the capture before propagating a controller
-                // error. A failed model operation contributes no transition;
-                // a compound command which deliberately retains earlier
-                // commits still leaves a complete exact map available to the
-                // coordinator once its error policy is published.
-                let (step, viewport_top, viewport_command, requested_left) = command_result?;
-                let CommandStep {
-                    output: command,
-                    replay,
-                } = step;
-                *emitted_replay = replay;
-                if matches!(command.status, CommandStatus::NeedsMoreLayout(_)) {
-                    debug_assert_eq!(self.document.revision(), before);
-                    if let Some((checkpoint, _)) = active_position_state.as_ref() {
-                        target_view
-                            .commands
-                            .restore_pending_layout_checkpoint(checkpoint);
-                    }
-                    target_view.layout.set_viewport_top(old_viewport_top)?;
-                    return Ok(CoreOutcome {
-                        command: Some(command),
-                        layout_changed: layout_is_stale,
-                        ..CoreOutcome::default()
-                    });
-                }
-                target_view.layout.set_viewport_top(viewport_top)?;
-                let mut option_layout_changed = false;
-                let mut buffer_whitespace_changed = false;
-                if let Some(ex) = command.ex_outcome.as_ref() {
-                    for effect in &ex.option_effects {
-                        match (&effect.name, &effect.new_value) {
-                            (_, ExOptionValue::VisibleWhitespace(_)) => {
-                                option_layout_changed = true;
-                            }
-                            (_, ExOptionValue::Indentation(value)) => {
-                                if let ExOptionValue::Indentation(old) = &effect.old_value {
-                                    buffer_whitespace_changed |=
-                                        old.effective().tabstop != value.effective().tabstop;
-                                    option_layout_changed |= buffer_whitespace_changed;
-                                }
-                            }
-                            (ExOptionName::Wrap, ExOptionValue::Boolean(value)) => {
-                                let changed = target_view.layout.wrap() != *value;
-                                option_layout_changed |= changed;
-                                if changed {
-                                    cancel_active_layout_work(target_view);
-                                }
-                                target_view.layout.set_wrap(*value);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                let changed = self.document.revision() != before;
-                // Ordinary edits keep the viewport's text anchor. Pinning the
-                // editing baseline would turn intentional paragraph/font changes
-                // into scrolling of otherwise unchanged surrounding content.
-                let cursor_moved = command.cursor_moved;
-                if !changed
-                    && (cursor_moved || viewport_command || command.revealed_search_match.is_some())
-                {
-                    target_view.diff_edit_viewport = None;
-                }
-                let history_navigation = command.history_navigation;
-                // Search prompts temporarily change mode while retaining the
-                // rectangle and its exact layout. Release dense geometry only
-                // when the command actually discards that selection.
-                let command_requests_relayout =
-                    was_visual_block && target_view.commands.visual_block().is_none();
-                let command_requests_reveal = command.revealed_search_match.is_some()
-                    || (!viewport_command || changed) && (changed || cursor_moved);
-                let command_presentation_intent = if command_requests_reveal && changed {
-                    ImmediateLayoutIntent::PreserveViewportAndRevealCaret
-                } else if command_requests_reveal {
-                    ImmediateLayoutIntent::RevealCaret
-                } else {
-                    ImmediateLayoutIntent::PreserveViewport
-                };
-                let viewport_changed = target_view.layout.viewport_top() != old_viewport_top;
-                let mut remains_in_edit =
-                    target_view.commands.holds_input_edit_group(&self.document);
-                if let Some(floor) = self.replay_undo_floor {
-                    debug_assert!(
-                        history_navigation || self.document.edit_group_depth() >= floor,
-                        "compound replay closed its coordinator-owned undo group"
-                    );
-                } else if remains_in_edit {
-                    self.edit_group_owner = Some(view_id);
-                } else if self.edit_group_owner == Some(view_id) {
-                    self.document.close_edit_group();
-                    self.edit_group_owner = None;
-                }
-                let mut outcome = CoreOutcome {
-                    command: Some(command),
-                    document_changed: changed,
-                    composition_changes,
-                    layout_changed: layout_is_stale
-                        || changed
-                        || option_layout_changed
-                        || command_requests_relayout
-                        || command_requests_reveal
-                        || viewport_changed,
-                    ..CoreOutcome::default()
-                };
-                let mut rebased = Vec::with_capacity(inactive_positions.len());
-                let mut change_offset = None;
-                let mut affected_range = None;
-                if changed {
-                    // The source publication is the invalidation point for
-                    // every attached view, not only the invoking one.
-                    self.cancel_all_active_layout_work();
-                    let revision = self.document.revision();
-                    if committed_position_map.document() != self.document.id()
-                        || committed_position_map.source_revision() != before
-                        || committed_position_map.target_revision() != revision
-                    {
-                        return Err(CoreError::Position(PositionError::WrongSnapshot {
-                            expected: revision,
-                            actual: committed_position_map.target_revision(),
-                        }));
-                    }
-                    let map = committed_position_map;
-                    outcome.position_map = Some(map.clone());
-                    if map.domain() == crate::document::PositionDomain::FormattedText {
-                        let mut ranges = map.replacements().map(|(_, new)| new);
-                        if let Some(first) = ranges.next() {
-                            affected_range = Some(ranges.fold(first, |all, next| {
-                                all.start.min(next.start)..all.end.max(next.end)
-                            }));
-                        }
-                    }
-                    if !history_navigation
-                        && map.domain() == crate::document::PositionDomain::FormattedText
-                    {
-                        change_offset = map.replacements().last().map(|(_, new)| new.start);
-                    }
-                    if let Some((checkpoint, anchors)) = active_position_state {
-                        let commands = &mut self
-                            .views
-                            .get_mut(&view_id)
-                            .expect("invoking view remains attached during serial dispatch")
-                            .commands;
-                        if !commands.rebase_unchanged_persistent_positions(
-                            &self.document,
-                            &checkpoint,
-                            &anchors,
-                            &map,
-                            cursor_moved,
-                        )? {
-                            return Err(CoreError::Position(PositionError::WrongSnapshot {
-                                expected: before,
-                                actual: anchors.revision(),
-                            }));
-                        }
-                    }
-                    for (id, anchors) in inactive_positions {
-                        let mut commands = self
-                            .views
-                            .get(&id)
-                            .expect("captured view remains attached during serial dispatch")
-                            .commands
-                            .clone();
-                        let transition = self.view_transition(id, &map, anchors.revision());
-                        if !commands.apply_position_map(&anchors, &transition)? {
-                            // Captures and the map are both prepared against
-                            // `before`; a mismatch means the serial coordinator
-                            // invariant was violated. Do not partially publish
-                            // any of the prepared controller states.
-                            return Err(CoreError::Position(PositionError::WrongSnapshot {
-                                expected: before,
-                                actual: anchors.revision(),
-                            }));
-                        }
-                        let previous = self.document.focus();
-                        self.focus_view(id);
-                        let recovered = commands
-                            .recover_physical_cursor_display(&self.document)
-                            .and_then(|_| {
-                                commands
-                                    .capture_position_anchors(&self.document)
-                                    .map(|_| ())
-                            })
-                            .and_then(|()| {
-                                commands.recover_physical_cursor_display(&self.document)
-                            });
-                        commands.follow_format_line_mode(self.document.format());
-                        self.document.set_focus(previous);
-                        recovered?;
-                        rebased.push((id, commands));
-                    }
-                    let history_after = self.document.history_status().current;
-                    if history_navigation {
-                        let restoration = self
-                            .document
-                            .history_restoration_between(
-                                history_before
-                                    .expect("input events capture their starting history node")
-                                    .node,
-                                history_after.node,
-                            )?
-                            .expect("a successful history navigation traverses a recorded edge");
-                        self.views
-                            .get_mut(&view_id)
-                            .expect("invoking view remains attached during serial dispatch")
-                            .commands
-                            .apply_history_restoration(&self.document, &restoration)?;
-                        let format = self.document.format();
-                        self.views
-                            .get_mut(&view_id)
-                            .expect("invoking view remains attached during serial dispatch")
-                            .commands
-                            .follow_format_line_mode(format);
-                        // A one-shot Normal command entered through Insert
-                        // Ctrl-O may have reopened its edit group before the
-                        // coordinator installs the history-owned state. Undo
-                        // and redo always finalize that transient group and
-                        // leave the invoking view in Normal mode.
-                        self.document.close_edit_group();
-                        self.edit_group_owner = None;
-                        self.edit_group_restoration = None;
-                        // A successful history transaction closes the current
-                        // compound edit group in the model. Leave no stale
-                        // floor behind; the replay driver opens a fresh
-                        // restoration segment only after this outcome has
-                        // been completely published.
-                        self.replay_undo_floor = None;
-                        remains_in_edit = false;
-                    } else {
-                        let generation_after = self.document.edit_group_generation();
-                        let before_restoration = self
-                            .edit_group_restoration
-                            .as_ref()
-                            .filter(|open| {
-                                edit_group_depth_before > 0
-                                    && open.generation == edit_group_generation_before
-                                    && generation_after == edit_group_generation_before
-                            })
-                            .map(|open| open.before.clone())
-                            .unwrap_or_else(|| {
-                                invoking_restoration_before
-                                    .clone()
-                                    .expect("input events capture invoking restoration state")
-                            });
-                        let after_restoration = self
-                            .views
-                            .get(&view_id)
-                            .expect("invoking view remains attached during serial dispatch")
-                            .commands
-                            .capture_history_restoration(&self.document)?;
-                        self.document.attach_history_restoration(
-                            history_after.node,
-                            HistoryRestoration::new(before_restoration, after_restoration),
-                        )?;
-                    }
-                    self.rebase_viewport_anchors(&map)?;
-                }
-                if !changed && !remains_in_edit {
-                    if let Some(open) = self.edit_group_restoration.as_ref() {
-                        let current = self.document.history_status().current;
-                        if current != open.parent {
-                            let after = self
-                                .views
-                                .get(&view_id)
-                                .expect("invoking view remains attached during serial dispatch")
-                                .commands
-                                .capture_history_restoration(&self.document)?;
-                            self.document.attach_history_restoration(
-                                current.node,
-                                HistoryRestoration::new(open.before.clone(), after),
-                            )?;
-                        }
-                    }
-                }
-                if remains_in_edit {
-                    let generation = self.document.edit_group_generation();
-                    let retains_current_origin = self
-                        .edit_group_restoration
-                        .as_ref()
-                        .is_some_and(|open| open.generation == generation);
-                    if !retains_current_origin {
-                        let group_began_from_this_event = edit_group_depth_before == 0
-                            && generation == edit_group_generation_before.saturating_add(1);
-                        let resumed_after_normal_once = remains_in_edit
-                            && group_began_from_this_event
-                            && self
-                                .views
-                                .get(&view_id)
-                                .expect("invoking view remains attached during serial dispatch")
-                                .commands
-                                .reopened_group_after_insert_normal_once();
-                        let (before, parent) = if resumed_after_normal_once {
-                            // Ctrl-O's Normal command has already finished;
-                            // `finish_insert_normal_once` opened a fresh edit
-                            // group for subsequent typed text. Its restoration
-                            // baseline is the post-command revision/cursor,
-                            // never the snapshot from before the Normal
-                            // command (which may be an older source revision).
-                            (
-                                self.views
-                                    .get(&view_id)
-                                    .expect("invoking view remains attached during serial dispatch")
-                                    .commands
-                                    .capture_history_restoration(&self.document)?,
-                                self.document.history_status().current,
-                            )
-                        } else if self.edit_group_restoration.is_none()
-                            && (generation == edit_group_generation_before
-                                || group_began_from_this_event)
-                        {
-                            (
-                                invoking_restoration_before
-                                    .clone()
-                                    .expect("input events capture invoking restoration state"),
-                                history_before
-                                    .expect("input events capture their starting history node"),
-                            )
-                        } else {
-                            (
-                                self.views
-                                    .get(&view_id)
-                                    .expect("invoking view remains attached during serial dispatch")
-                                    .commands
-                                    .capture_history_restoration(&self.document)?,
-                                self.document.history_status().current,
-                            )
-                        };
-                        self.edit_group_restoration = Some(OpenGroupRestoration {
-                            generation,
-                            parent,
-                            before,
-                        });
-                    }
-                } else if self.replay_undo_floor.is_none() {
-                    self.edit_group_restoration = None;
-                }
-                // All fallible controller/history publication checks have
-                // succeeded. Presentation sessions can now be invalidated.
-                for (id, commands) in rebased {
-                    self.views
-                        .get_mut(&id)
-                        .expect("prepared view remains attached during serial dispatch")
-                        .commands = commands;
-                }
-                // Offsets of the acting projection, translated into each view's.
-                let acting_kind = self.document.kind_for(self.views[&view_id].presentation);
-                let previous_focus = self.document.focus();
-                if let Some(range) = affected_range {
-                    let semantic_marks = (!history_navigation)
-                        .then(|| {
-                            self.views[&view_id]
-                                .commands
-                                .affected_change_marks(&self.document)
-                        })
-                        .flatten();
-                    let continuing = edit_group_depth_before > 0
-                        && self.document.edit_group_generation() == edit_group_generation_before
-                        && matches!(
-                            self.views[&view_id].commands.mode(),
-                            Mode::Insert | Mode::Replace
-                        );
-                    for view in self.views.values_mut() {
-                        let kind = self.document.kind_for(view.presentation);
-                        let translate =
-                            |offset| self.document.translate_offset(acting_kind, kind, offset);
-                        let (Some(start), Some(end)) =
-                            (translate(range.start), translate(range.end))
-                        else {
-                            continue;
-                        };
-                        let semantic_marks = semantic_marks.as_ref().and_then(|range| {
-                            Some(crate::command::AffectedMarks {
-                                start: translate(range.start)?,
-                                end: translate(range.end)?,
-                            })
-                        });
-                        self.document.set_focus(view.presentation);
-                        view.commands.note_affected_range(
-                            &self.document,
-                            start.min(end)..start.max(end),
-                            continuing,
-                            !history_navigation,
-                        );
-                        if let Some(range) = semantic_marks {
-                            view.commands.publish_affected_change_marks(range);
-                        }
-                    }
-                    self.document.set_focus(previous_focus);
-                }
-                if let Some(offset) = change_offset {
-                    // Every view of the buffer shares the change list (`g;`).
-                    // Typing that continues an open edit group stays one unit.
-                    let generation = self.document.edit_group_generation();
-                    let new_unit = !(edit_group_depth_before > 0
-                        && generation == edit_group_generation_before);
-                    for (id, view) in &mut self.views {
-                        let kind = self.document.kind_for(view.presentation);
-                        let Some(offset) =
-                            self.document.translate_offset(acting_kind, kind, offset)
-                        else {
-                            continue;
-                        };
-                        self.document.set_focus(view.presentation);
-                        view.commands.note_change(
-                            &self.document,
-                            offset,
-                            *id == view_id,
-                            generation,
-                            new_unit,
-                        );
-                    }
-                    self.document.set_focus(previous_focus);
-                }
-                if changed {
-                    for (id, view) in &mut self.views {
-                        if *id == view_id {
-                            continue;
-                        }
-                        if let Some(session) = view.composition.take() {
-                            view.composition_layout = None;
-                            outcome.composition_changes.push(ViewCompositionChange {
-                                view: *id,
-                                outcome: ViewCompositionOutcome::Invalidated {
-                                    reason: CompositionCancelReason::ExternalDocumentChange,
-                                    base_revision: session.base_revision(),
-                                    current_revision: self.document.revision(),
-                                },
-                            });
-                        }
-                    }
-                }
-                self.publish_buffer_commands(view_id);
-                if let Some(left) = requested_left {
-                    // Horizontal `z` commands own the new origin; materialize
-                    // sparse long-line geometry for it like explicit scrolling.
-                    let top = self.views[&view_id].layout.viewport_top();
-                    let previous = self.views[&view_id].layout.viewport_left();
-                    match self.materialize_requested_viewport(view_id, left, top) {
-                        Ok(()) => {
-                            outcome.layout_changed |=
-                                self.views[&view_id].layout.viewport_left() != previous
-                        }
-                        Err(error) => self.record_presentation_error(view_id, error),
-                    }
-                }
-                if buffer_whitespace_changed && !changed {
-                    for id in self
-                        .views
-                        .keys()
-                        .copied()
-                        .filter(|id| *id != view_id)
-                        .collect::<Vec<_>>()
-                    {
-                        let result = self
-                            .materialize_immediate_viewport(
-                                id,
-                                ImmediateLayoutIntent::PreserveViewport,
-                            )
-                            .and_then(|_| self.rematerialize_active_composition(id, false));
-                        if let Err(error) = result {
-                            self.record_presentation_error(id, error);
-                        }
-                    }
-                }
-                let presentation_result = if changed {
-                    self.materialize_views_after_document_change(
-                        view_id,
-                        if history_navigation {
-                            ImmediateLayoutIntent::PreserveViewport
-                        } else {
-                            command_presentation_intent
-                        },
-                    );
-                    if history_navigation {
-                        self.reveal_history_change(
-                            view_id,
-                            outcome
-                                .position_map
-                                .as_ref()
-                                .expect("changed history has a position map"),
-                            history_before
-                                .expect("history input captures its starting node")
-                                .node,
-                        )
-                    } else {
-                        Ok(())
-                    }
-                } else if option_layout_changed || command_requests_relayout {
-                    self.materialize_immediate_viewport(view_id, command_presentation_intent)
-                } else if command_requests_reveal
-                    && self.open_collapsed_at_caret(view_id).unwrap_or(false)
-                {
-                    // The caret moved onto collapsed context, which is now shown.
-                    self.materialize_immediate_viewport(view_id, ImmediateLayoutIntent::RevealCaret)
-                } else if command_requests_reveal {
-                    let reveal = {
-                        let view = self
-                            .views
-                            .get_mut(&view_id)
-                            .expect("invoking view remains attached during serial dispatch");
-                        viewport::reveal_caret_row(&self.document, view)
-                    };
-                    match reveal {
-                        Ok(()) => {
-                            let view = self
-                                .views
-                                .get_mut(&view_id)
-                                .expect("invoking view remains attached during serial dispatch");
-                            update_viewport_anchor(&self.document, view);
-                            Ok(())
-                        }
-                        Err(LayoutError::OutsideMaterializedCoverage) => self
-                            .materialize_immediate_viewport(
-                                view_id,
-                                ImmediateLayoutIntent::RevealCaret,
-                            ),
-                        Err(error) => Err(CoreError::Layout(error)),
-                    }
-                } else if target_geometry_only
-                    && !viewport_command
-                    && self.views[&view_id]
-                        .layout
-                        .snapshot()
-                        .is_some_and(|snapshot| {
-                            snapshot.missing_viewport_edges(
-                                old_viewport_top,
-                                self.views[&view_id].layout.height(),
-                            ) != (false, false)
-                        })
-                {
-                    self.materialize_immediate_viewport(
-                        view_id,
-                        ImmediateLayoutIntent::PreserveViewport,
-                    )
-                } else {
-                    let view = self
-                        .views
-                        .get_mut(&view_id)
-                        .expect("invoking view remains attached during serial dispatch");
-                    update_viewport_anchor(&self.document, view);
-                    Ok(())
-                };
-                if let Err(error) = presentation_result {
-                    // Model/controller publication is complete. Retain the
-                    // previous immutable snapshot and surface only a view
-                    // presentation diagnostic, matching the existing commit
-                    // failure policy.
-                    self.record_presentation_error(view_id, error);
-                }
-                Ok(outcome)
+            | CoreEvent::PasteAtPointer { .. } => {
+                unreachable!("editing input is dispatched separately")
             }
             CoreEvent::Composition(_) => {
                 unreachable!("composition events return before ordinary dispatch")
@@ -8829,8 +7874,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             CoreEvent::InputWithClipboard { .. } => {
                 unreachable!("clipboard input is normalized before ordinary dispatch")
             }
-        };
-        outcome
+        }
     }
 
     /// Open one undo/restoration segment of a synchronous compound replay.
@@ -12655,6 +11699,71 @@ mod tests {
     }
 
     #[test]
+    fn failed_pointer_paste_in_source_preserves_preview_mark_offsets() {
+        let document =
+            Document::from_bytes(b"# abcdef".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut core = Core::new(document);
+        let preview = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
+        let source = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
+        core.set_view_presentation(source, crate::document::ViewPresentation::literal())
+            .unwrap();
+        for ch in "4lma0".chars() {
+            core.handle(preview, key(ch)).unwrap();
+        }
+        let doc = core.view_document(source);
+        let paste = CoreEvent::PasteAtPointer {
+            document: doc.id(),
+            revision: doc.revision(),
+            offset: 3,
+            affinity: BoundaryAffinity::Downstream,
+            clipboard: ClipboardCommandContext::new(),
+        };
+        let outcome = core.handle(source, paste).unwrap();
+        assert!(matches!(
+            outcome.command.unwrap().status,
+            CommandStatus::RegisterReadError(_)
+        ));
+        for ch in ['`', 'a'] {
+            core.handle(preview, key(ch)).unwrap();
+        }
+        assert_eq!(core.command_state(preview).unwrap().cursor(), 4);
+    }
+
+    #[test]
+    fn failed_pointer_paste_restores_marked_text_without_emitting_cancellation() {
+        let mut core = Core::new(Document::new("abc"));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
+        core.handle(view, begin_composition(&core, 1..2)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::Composition(CompositionEvent::Update(CompositionUpdate::new("é", 2..2))),
+        )
+        .unwrap();
+        let marked = core.views[&view].composition.clone().unwrap();
+        assert!(core.views[&view].composition_layout.is_some());
+        let history = core.document.history_status();
+        let result = core
+            .handle(
+                view,
+                CoreEvent::PasteAtPointer {
+                    document: core.document.id(),
+                    revision: core.document.revision(),
+                    offset: 3,
+                    affinity: BoundaryAffinity::Downstream,
+                    clipboard: ClipboardCommandContext::new(),
+                },
+            )
+            .unwrap();
+        assert_ne!(result.command.unwrap().status, CommandStatus::Complete);
+        assert!(result.composition_changes.is_empty());
+        assert_eq!(core.views[&view].composition.as_ref(), Some(&marked));
+        assert!(core.views[&view].composition_layout.is_some());
+        assert_eq!(core.document.history_status(), history);
+        assert_eq!(core.document.source_bytes(), b"abc");
+        assert!(!core.document.has_command_checkpoint());
+    }
+
+    #[test]
     fn input_panic_restores_model_shared_views_and_composition() {
         for stage in [
             InputPanicStage::BeforeDispatch,
@@ -12753,19 +11862,19 @@ mod tests {
 
     #[test]
     fn input_panic_during_macro_retains_completed_prefix_and_finishes_undo_group() {
-        let mut core = Core::new(Document::new("abc"));
+        let mut core = Core::new(Document::new("abcd"));
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
-        for character in ['q', 'a', 'x', '~', 'q', 'u', 'u'] {
+        for character in ['q', 'a', 'x', 'x', '~', 'q', 'u', 'u', 'u'] {
             core.handle(view, key(character)).unwrap();
         }
-        assert_eq!(core.document.owned_text(), "abc");
+        assert_eq!(core.document.owned_text(), "abcd");
         let observer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
         assert!(core
             .views
             .get_mut(&observer)
             .unwrap()
             .commands
-            .set_cursor(&core.document, 2));
+            .set_cursor(&core.document, 3));
         core.input_panic = Some((
             InputEvent::Key(Key::Char('~')),
             InputPanicStage::AfterNestedCommand,
@@ -12779,7 +11888,7 @@ mod tests {
             if message.contains("successful prefix") && message.contains("InputPanic")),
             "{status:?}"
         );
-        assert_eq!(core.document.owned_text(), "bc");
+        assert_eq!(core.document.owned_text(), "cd");
         assert_eq!(core.views[&observer].commands.cursor(), 1);
         assert_eq!(core.document.edit_group_depth(), 0);
         assert!(!core.document.has_command_checkpoint());
@@ -12790,9 +11899,9 @@ mod tests {
             .capture_position_anchors(&core.document)
             .unwrap();
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document.source_bytes(), b"abc");
+        assert_eq!(core.document.source_bytes(), b"abcd");
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document.owned_text(), "bc");
+        assert_eq!(core.document.owned_text(), "bcd");
     }
 
     #[test]
@@ -14413,7 +13522,12 @@ mod tests {
         for character in ['2', '0', '0', 'g'] {
             core.handle(view, key(character)).unwrap();
         }
+        let pending = format!("{:?}", core.views[&view].commands);
+        let history = core.document.history_status();
         let edge = core.handle(view, key('j')).unwrap();
+        assert_eq!(format!("{:?}", core.views[&view].commands), pending);
+        assert_eq!(core.document.history_status(), history);
+        assert!(!core.document.has_command_checkpoint());
         let demand = match edge.command.unwrap().status {
             CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(
                 demand,

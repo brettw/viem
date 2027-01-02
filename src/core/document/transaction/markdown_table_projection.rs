@@ -5,6 +5,7 @@ use crate::document::{Block, BlockKind};
 impl Document {
     pub(super) fn prepare_table_local_reprojection(
         &self,
+        source: &super::super::source::SourceSnapshot,
         patches: &[SourcePatch],
     ) -> Result<Regional<PreparedModelTransaction>, ModelTransactionError> {
         if !self.format().is_markdown() {
@@ -63,7 +64,6 @@ impl Document {
         // Prefix/container grammar and destruction of the header need broader
         // context. Ordinary cells and row/column operations remain self-contained.
         let old_source = table.source_range.clone();
-        let source = apply_source_patches(&self.state().source, patches)?;
         let new_source = old_source.start
             ..rebase_source_boundary(old_source.end, patches, Association::AfterInsertion)?;
         let revision = Revision(self.next_revision);
@@ -163,7 +163,7 @@ impl Document {
                 .ok_or(DocumentError::InternalInconsistency)?;
             let rows = &regional.tables()[0].source_rows;
             for (index, row) in rows.iter().enumerate() {
-                let spelling = prefix(&source, row).ok_or(DocumentError::InternalInconsistency)?;
+                let spelling = prefix(source, row).ok_or(DocumentError::InternalInconsistency)?;
                 let retained = if index == 0 {
                     spelling == old_prefixes[0]
                 } else {
@@ -328,7 +328,7 @@ impl Document {
         );
         let state = self
             .state()
-            .successor(revision, source, projection, source_hard_lines);
+            .successor(revision, source.clone(), projection, source_hard_lines);
         Ok(Regional::Verified(self.prepared(
             revision,
             ModelChangeSummary {

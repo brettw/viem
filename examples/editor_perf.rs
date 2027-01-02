@@ -234,6 +234,25 @@ fn text_fixture(lines: usize) -> Vec<u8> {
     out
 }
 
+// A short line keeps layout work small enough to expose the cost of
+// checkpointing and dispatching each key, including with a second view.
+fn cursor_motion(report: &mut serde_json::Map<String, Value>) {
+    let mut core = Core::new(Document::new("ab"));
+    let view = core.add_view(MockTextMeasurementProvider::new(), WIDTH, HEIGHT);
+    for (name, second) in [("cursor_motion", false), ("cursor_motion_two_views", true)] {
+        if second {
+            core.add_view(MockTextMeasurementProvider::new(), WIDTH, HEIGHT);
+        }
+        let mut motions = Series::default();
+        for ch in ['l', 'h'].into_iter().cycle().take(2000) {
+            let event = CoreEvent::Input(InputEvent::key(ch));
+            let outcome = time(&mut motions, || core.handle(view, event).unwrap());
+            assert!(outcome.command.unwrap().cursor_moved);
+        }
+        report.insert(name.into(), motions.summary());
+    }
+}
+
 fn main() {
     // Measurements exclude the shadow verification that Cargo-run processes
     // enable by default (see .cargo/config.toml).
@@ -512,6 +531,7 @@ fn main() {
         );
     }
 
+    cursor_motion(&mut report);
     let mut summary = serde_json::Map::new();
     summary.insert("scenario".into(), json!(scenario));
     summary.insert("source_bytes".into(), json!(source_bytes));

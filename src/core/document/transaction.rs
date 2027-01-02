@@ -185,7 +185,9 @@ mod markdown_text_tests {
         let first = cells[0].range.end;
         let second = cells[1].range.start;
         let (prepared, work) = measure_document_work(|| {
-            doc.prepare_table_local_reprojection(&[patch])
+            let patches = [patch];
+            let source = apply_source_patches(&doc.state().source, &patches).unwrap();
+            doc.prepare_table_local_reprojection(&source, &patches)
                 .unwrap()
                 .verified()
                 .expect("same-shape pipe table can be proven regionally")
