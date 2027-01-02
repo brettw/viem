@@ -226,11 +226,12 @@ pub(super) fn block(input: &NormalizedText, range: Range<usize>, revision: Revis
     let mut tokens = html::tokenize(&fragment.text);
     for token in &mut tokens {
         match &mut token.kind {
-            TokenKind::Opaque if fragment.text[token.range.clone()].starts_with("<!--") => {
-                comments.push(token.range.clone());
-                token.kind = TokenKind::MappedText { text: fragment.text[token.range.clone()].to_owned(), mapped: true };
+            TokenKind::Opaque => {
+                if fragment.text[token.range.clone()].starts_with("<!--") {
+                    comments.push(token.range.clone());
+                }
+                token.kind = TokenKind::Literal;
             }
-            TokenKind::Opaque => { token.kind = TokenKind::MappedText { text: fragment.text[token.range.clone()].to_owned(), mapped: true }; }
             TokenKind::Tag(tag) if html::image_metadata(tag, 0..0, 0..0).is_some() => {
                 tag.attributes.retain(|(name, _)| matches!(name.as_str(), "src" | "alt" | "title" | "width" | "height"));
             }
@@ -240,22 +241,11 @@ pub(super) fn block(input: &NormalizedText, range: Range<usize>, revision: Revis
             }
             TokenKind::Tag(tag) => {
                 if tag.name == "img" { references.push(token.range.clone()); }
-                token.kind = TokenKind::MappedText { text: fragment.text[token.range.clone()].to_owned(), mapped: true };
+                token.kind = TokenKind::Literal;
             }
             _ => {}
         }
     }
-    let tokens = tokens.into_iter().flat_map(|token| {
-        if let TokenKind::MappedText { ref text, mapped: true } = token.kind {
-            if text == &fragment.text[token.range.clone()] {
-                return text.char_indices().map(|(offset, ch)| html::Token {
-                    range: token.range.start + offset..token.range.start + offset + ch.len_utf8(),
-                    kind: TokenKind::MappedText { text: ch.to_string(), mapped: true },
-                }).collect::<Vec<_>>();
-            }
-        }
-        vec![token]
-    }).collect();
     let start = fragment.first_unit().map_or(0, |unit| unit.source.start);
     let end = fragment.last_unit().map_or(start, |unit| unit.source.end);
     let mut result = html::project_markdown_tokens(&fragment, revision, start, end, tokens);

@@ -66,6 +66,8 @@ pub(super) fn image_metadata(
 #[derive(Clone, Debug)]
 pub(super) enum TokenKind {
     Text,
+    /// A visible comment or unsupported tag. Keep references literal.
+    Literal,
     Tag(Tag),
     Opaque,
     MappedText { text: String, mapped: bool },
@@ -559,6 +561,117 @@ fn emit_block_boundary(builder: &mut Builder<'_>, stack: &[Frame], range: Range<
     builder.thematic_break = false;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextMapping {
+    Source,
+    /// Markdown authors can preserve a space with an explicit numeric reference.
+    NumericReference,
+    /// HTML tree recovery produced text with no exact source contributor.
+    ReadOnly,
+}
+
+struct PendingSpace {
+    range: Range<usize>,
+    style: CharacterProperties,
+    named: Option<StyleId>,
+    segment_break: bool,
+}
+
+#[derive(Default)]
+struct TextEmitter {
+    pending_break: Option<Range<usize>>,
+    pending_space: Option<PendingSpace>,
+    paragraph_seen: bool,
+}
+
+impl TextEmitter {
+    fn flush_space(&mut self, builder: &mut Builder<'_>) {
+        if let Some(space) = self.pending_space.take() {
+            let named = std::mem::replace(&mut builder.named_character, space.named);
+            builder.emit(" ", space.range, &space.style);
+            builder.named_character = named;
+        }
+    }
+
+    fn defer_space(&mut self, range: Range<usize>, frame: &Frame, segment_break: bool) {
+        if let Some(space) = &mut self.pending_space {
+            // Never widen the source range across an intervening tag.
+            if space.range.end == range.start {
+                space.range.end = range.end;
+            }
+            // The first segment break supplies the surviving space's style.
+            if segment_break && !space.segment_break {
+                space.style = frame.character.clone();
+                space.named = frame.named_character.clone();
+                space.segment_break = true;
+            }
+        } else {
+            self.pending_space = Some(PendingSpace {
+                range,
+                style: frame.character.clone(),
+                named: frame.named_character.clone(),
+                segment_break,
+            });
+        }
+    }
+
+    fn emit(
+        &mut self,
+        builder: &mut Builder<'_>,
+        stack: &[Frame],
+        value: &str,
+        range: Range<usize>,
+        mapping: TextMapping,
+    ) {
+        let frame = stack.last().unwrap();
+        if frame.hidden || frame.opaque {
+            return;
+        }
+        let value = if value == "\r" { " " } else { value };
+        let hard_break = frame.preserve_newlines && value == "\n";
+        if !frame.preserve_whitespace
+            && !hard_break
+            && mapping != TextMapping::NumericReference
+            && value.bytes().all(css_space)
+        {
+            if !builder.line_is_empty() && self.pending_break.is_none() {
+                self.defer_space(range, frame, value == "\n");
+            }
+            return;
+        }
+        if let Some(range) = self.pending_break.take() {
+            emit_block_boundary(builder, stack, range);
+        }
+        let paragraph_frame = stack
+            .iter()
+            .find(|frame| frame.name == "pre")
+            .unwrap_or(frame);
+        builder.kind = paragraph_frame.kind.clone();
+        builder.paragraph = paragraph_frame.paragraph.clone();
+        builder.paragraph_style = paragraph_frame.paragraph_style.clone();
+        builder.defaults = stack
+            .iter()
+            .rev()
+            .find(|ancestor| paragraph(&ancestor.name))
+            .map(|ancestor| ancestor.character.clone())
+            .unwrap_or_default();
+        builder.named_character = frame.named_character.clone();
+        if hard_break {
+            self.pending_space = None;
+        } else {
+            self.flush_space(builder);
+        }
+        if mapping == TextMapping::ReadOnly {
+            builder.emit_read_only_with_boundaries(value, range, &frame.character);
+        } else if hard_break {
+            builder.hard_break(range);
+        } else {
+            builder.emit(value, range, &frame.character);
+        }
+        self.paragraph_seen = true;
+    }
+}
+
 /// Import a clipboard fragment with conventional elements and inline CSS.
 /// Authored stylesheets, scripts, and external resources remain inactive.
 pub(super) fn project_fragment(
@@ -619,12 +732,7 @@ fn project_tokens(
     let mut stack = vec![Frame::default()];
     let mut owners: Vec<super::containers::SourceContainer> = Vec::new();
     let mut code_languages = Vec::new();
-    let mut pending_break: Option<Range<usize>> = None;
-    let mut pending_space: Option<Range<usize>> = None;
-    let mut pending_space_style = CharacterProperties::default();
-    let mut pending_space_named = None;
-    let mut pending_space_is_segment_break = false;
-    let mut paragraph_seen = false;
+    let mut text = TextEmitter::default();
     let mut ignored_pre_end = 0;
     let container_items = list_container_items(&tokens);
     let atomic_extents = if tokens
@@ -642,76 +750,48 @@ fn project_tokens(
                 text: value,
                 mapped,
             } => {
+                // The clipboard tree has already decoded references and
+                // discarded the first LF of a preformatted element.
+                let mapping = if mapped {
+                    TextMapping::Source
+                } else {
+                    TextMapping::ReadOnly
+                };
+                text.emit(&mut builder, &stack, &value, token.range, mapping);
+            }
+            TokenKind::Text | TokenKind::Literal => {
                 let frame = stack.last().unwrap();
                 if frame.hidden || frame.opaque {
                     continue;
                 }
-                let value = if value == "\r" { " ".into() } else { value };
-                let hard_break = frame.preserve_newlines && value == "\n";
-                if !frame.preserve_whitespace
-                    && !hard_break
-                    && value.bytes().all(css_space)
-                    && !(markdown_references && input.text[token.range.clone()].starts_with("&#"))
-                {
-                    if !builder.line_is_empty() && pending_break.is_none() {
-                        if let Some(space) = pending_space
-                            .as_mut()
-                            .filter(|range| range.end == token.range.start)
-                        {
-                            space.end = token.range.end;
-                        } else if pending_space.is_none() {
-                            pending_space = Some(token.range);
-                            pending_space_style = frame.character.clone();
-                            pending_space_named = frame.named_character.clone();
-                            pending_space_is_segment_break = false;
-                        }
-                        if value == "\n" && !pending_space_is_segment_break {
-                            // Spaces surrounding a segment break disappear
-                            // before that break becomes a space. The surviving
-                            // space therefore has the break's inline style.
-                            pending_space_style = frame.character.clone();
-                            pending_space_named = frame.named_character.clone();
-                            pending_space_is_segment_break = true;
+                let decode = matches!(token.kind, TokenKind::Text);
+                let mut at = token.range.start.max(ignored_pre_end);
+                while at < token.range.end {
+                    let tail = &input.text[at..token.range.end];
+                    if decode && tail.starts_with('&') {
+                        if let Some((value, consumed)) = reference(tail, false) {
+                            let mapping = if markdown_references && tail.starts_with("&#") {
+                                TextMapping::NumericReference
+                            } else {
+                                TextMapping::Source
+                            };
+                            text.emit(&mut builder, &stack, &value, at..at + consumed, mapping);
+                            at += consumed;
+                            continue;
                         }
                     }
-                    continue;
+                    // Borrow the scalar directly. Keep its individual source
+                    // boundary even when its display spelling changes.
+                    let ch = tail.chars().next().unwrap();
+                    let end = at + ch.len_utf8();
+                    let value = if decode && ch == '\0' {
+                        "\u{fffd}"
+                    } else {
+                        &input.text[at..end]
+                    };
+                    text.emit(&mut builder, &stack, value, at..end, TextMapping::Source);
+                    at = end;
                 }
-                if let Some(range) = pending_break.take() {
-                    emit_block_boundary(&mut builder, &stack, range);
-                }
-                let paragraph_frame = stack
-                    .iter()
-                    .find(|frame| frame.name == "pre")
-                    .unwrap_or(frame);
-                builder.kind = paragraph_frame.kind.clone();
-                builder.paragraph = paragraph_frame.paragraph.clone();
-                builder.paragraph_style = paragraph_frame.paragraph_style.clone();
-                builder.defaults = stack
-                    .iter()
-                    .rev()
-                    .find(|ancestor| paragraph(&ancestor.name))
-                    .map(|ancestor| ancestor.character.clone())
-                    .unwrap_or_default();
-                builder.named_character = frame.named_character.clone();
-                if hard_break {
-                    // Collapsible spaces adjacent to a preserved segment
-                    // break disappear even across an inline element boundary.
-                    pending_space = None;
-                }
-                if let Some(range) = pending_space.take() {
-                    let named =
-                        std::mem::replace(&mut builder.named_character, pending_space_named.take());
-                    builder.emit(" ", range, &pending_space_style);
-                    builder.named_character = named;
-                }
-                if !mapped {
-                    builder.emit_read_only_with_boundaries(&value, token.range, &frame.character);
-                } else if hard_break {
-                    builder.hard_break(token.range);
-                } else {
-                    builder.emit(&value, token.range, &frame.character);
-                }
-                paragraph_seen = true;
             }
             TokenKind::Tag(tag) => {
                 if tag.end {
@@ -732,7 +812,7 @@ fn project_tokens(
                             // boundary has no editable content in this line.
                             // Anchoring here would make later typing realize
                             // that boundary and unexpectedly add a newline.
-                            && pending_break.is_none()
+                            && text.pending_break.is_none()
                             && !matches!(closed.name.as_str(), "html" | "head" | "body")
                             && !closed.list_container_only
                             && closed.output_start == builder.text.len()
@@ -744,20 +824,20 @@ fn project_tokens(
                         }
                         stack.truncate(index.max(1));
                         if !was_hidden && !was_opaque && block(&tag.name) {
-                            pending_space = None;
+                            text.pending_space = None;
                             if !builder.line_is_empty()
                                 || closed_paragraph
                                 || tag.name == "blockquote"
                             {
-                                pending_break = Some(token.range.clone());
+                                text.pending_break = Some(token.range.clone());
                             }
                         }
                     }
                     continue;
                 }
                 if tag.name == "hr" && !stack.last().unwrap().hidden && !stack.last().unwrap().opaque {
-                    pending_space = None;
-                    if let Some(range) = pending_break.take() {
+                    text.pending_space = None;
+                    if let Some(range) = text.pending_break.take() {
                         emit_block_boundary(&mut builder, &stack, range);
                     }
                     if !builder.paragraph_is_empty() {
@@ -778,8 +858,8 @@ fn project_tokens(
                     // The rule has a real editable empty paragraph. Its
                     // following boundary appears only if later content needs
                     // it, just as a terminal Markdown rule has no extra row.
-                    pending_break = Some(token.range.end..token.range.end);
-                    paragraph_seen = true;
+                    text.pending_break = Some(token.range.end..token.range.end);
+                    text.paragraph_seen = true;
                     continue;
                 }
                 let mut frame = stack.last().cloned().unwrap_or_default();
@@ -802,17 +882,10 @@ fn project_tokens(
                 frame.hidden |= hidden(&tag.name);
                 frame.opaque |= atomic(&tag.name);
                 if !frame.hidden && !stack.last().unwrap().opaque && atomic(&tag.name) {
-                    if let Some(range) = pending_break.take() {
+                    if let Some(range) = text.pending_break.take() {
                         emit_block_boundary(&mut builder, &stack, range);
                     }
-                    if let Some(range) = pending_space.take() {
-                        let named = std::mem::replace(
-                            &mut builder.named_character,
-                            pending_space_named.take(),
-                        );
-                        builder.emit(" ", range, &pending_space_style);
-                        builder.named_character = named;
-                    }
+                    text.flush_space(&mut builder);
                     let output_start = builder.text.len();
                     builder.emit(
                         "\u{fffc}",
@@ -827,11 +900,11 @@ fn project_tokens(
                             inline_images.push(image);
                         }
                     }
-                    paragraph_seen = true;
+                    text.paragraph_seen = true;
                 }
                 if tag.name == "br" && !frame.hidden && !frame.opaque {
-                    pending_space = None;
-                    pending_break = None;
+                    text.pending_space = None;
+                    text.pending_break = None;
                     builder.hard_break(token.range.clone());
                 }
                 let containing_item = if block(&tag.name) && !list_element(&tag.name) {
@@ -840,25 +913,25 @@ fn project_tokens(
                     None
                 };
                 let first_item_paragraph = containing_item.is_some_and(|index| {
-                    stack[index].output_start == builder.text.len() && pending_break.is_none()
+                    stack[index].output_start == builder.text.len() && text.pending_break.is_none()
                 });
                 let paragraph_element =
                     (paragraph(&tag.name) || tag.name == "blockquote" || containing_item.is_some())
                         && !frame.list_container_only;
                 let inside_pre = stack.iter().any(|frame| frame.name == "pre");
                 if block(&tag.name) && !frame.hidden && !frame.opaque {
-                    pending_space = None;
+                    text.pending_space = None;
                     if paragraph_element {
-                        if let Some(range) = pending_break.take() {
+                        if let Some(range) = text.pending_break.take() {
                             emit_block_boundary(&mut builder, &stack, range);
-                        } else if paragraph_seen && !first_item_paragraph {
+                        } else if text.paragraph_seen && !first_item_paragraph {
                             emit_block_boundary(&mut builder, &stack, token.range.clone());
                         }
                         // A quote is a container: its first explicit child
                         // paragraph does not create an extra empty paragraph.
-                        paragraph_seen = tag.name != "blockquote";
+                        text.paragraph_seen = tag.name != "blockquote";
                     } else if !builder.line_is_empty() {
-                        pending_break = Some(token.range.clone());
+                        text.pending_break = Some(token.range.clone());
                     }
                     frame.kind = if tag.name == "li" {
                         let level = stack
@@ -1060,16 +1133,12 @@ fn project_tokens(
                     ignored_pre_end = inner_start;
                 }
                 if paragraph_element && !inside_pre && !frame.hidden && !frame.opaque {
-                    if let Some(range) = pending_break.take() {
+                    if let Some(range) = text.pending_break.take() {
                         emit_block_boundary(&mut builder, &stack, range);
                     }
                     builder.kind = frame.kind.clone();
                     builder.paragraph = frame.paragraph.clone();
                     builder.empty_boundary_at(inner_start);
-                }
-                if paragraph_element && !inside_pre && !frame.hidden && !frame.opaque {
-                    builder.kind = frame.kind.clone();
-                    builder.paragraph = frame.paragraph.clone();
                     builder.defaults = frame.character.clone();
                     builder.paragraph_style = frame.paragraph_style.clone();
                 }
@@ -1077,93 +1146,6 @@ fn project_tokens(
                 frame.source_inner_start = builder.source_range(inner_start..inner_start).start;
                 if !void(&tag.name) {
                     stack.push(frame);
-                }
-            }
-            TokenKind::Text => {
-                let frame = stack.last().unwrap();
-                if frame.hidden || frame.opaque {
-                    continue;
-                }
-                // The ignored initial pre LF is source trivia, including a
-                // numeric reference spelling. Clipboard tree construction
-                // already omits it; lexical Markdown tokens need the same
-                // omission before emitting their visible text.
-                let mut at = token.range.start.max(ignored_pre_end);
-                while at < token.range.end {
-                    let (value, consumed) = reference(&input.text[at..token.range.end], false)
-                        .unwrap_or_else(|| {
-                            let c = input.text[at..].chars().next().unwrap();
-                            (
-                                if c == '\0' {
-                                    "\u{fffd}".into()
-                                } else {
-                                    c.to_string()
-                                },
-                                c.len_utf8(),
-                            )
-                        });
-                    let range = at..at + consumed;
-                    at += consumed;
-                    let value = if value == "\r" { " ".into() } else { value };
-                    let hard_break = frame.preserve_newlines && value == "\n";
-                    if !frame.preserve_whitespace
-                        && !hard_break
-                        && value.bytes().all(css_space)
-                        && !(markdown_references && input.text[range.clone()].starts_with("&#"))
-                    {
-                        if !builder.line_is_empty() && pending_break.is_none() {
-                            if let Some(space) =
-                                pending_space.as_mut().filter(|r| r.end == range.start)
-                            {
-                                space.end = range.end;
-                            } else if pending_space.is_none() {
-                                pending_space = Some(range);
-                                pending_space_style = frame.character.clone();
-                                pending_space_named = frame.named_character.clone();
-                                pending_space_is_segment_break = false;
-                            }
-                            if value == "\n" && !pending_space_is_segment_break {
-                                pending_space_style = frame.character.clone();
-                                pending_space_named = frame.named_character.clone();
-                                pending_space_is_segment_break = true;
-                            }
-                        }
-                        continue;
-                    }
-                    if let Some(range) = pending_break.take() {
-                        emit_block_boundary(&mut builder, &stack, range);
-                    }
-                    let paragraph_frame = stack
-                        .iter()
-                        .find(|frame| frame.name == "pre")
-                        .unwrap_or(frame);
-                    builder.kind = paragraph_frame.kind.clone();
-                    builder.paragraph = paragraph_frame.paragraph.clone();
-                    builder.paragraph_style = paragraph_frame.paragraph_style.clone();
-                    builder.defaults = stack
-                        .iter()
-                        .rev()
-                        .find(|ancestor| paragraph(&ancestor.name))
-                        .map(|ancestor| ancestor.character.clone())
-                        .unwrap_or_default();
-                    builder.named_character = frame.named_character.clone();
-                    if hard_break {
-                        pending_space = None;
-                    }
-                    if let Some(range) = pending_space.take() {
-                        let named = std::mem::replace(
-                            &mut builder.named_character,
-                            pending_space_named.take(),
-                        );
-                        builder.emit(" ", range, &pending_space_style);
-                        builder.named_character = named;
-                    }
-                    if hard_break {
-                        builder.hard_break(range);
-                    } else {
-                        builder.emit(&value, range, &frame.character);
-                    }
-                    paragraph_seen = true;
                 }
             }
         }
@@ -2286,6 +2268,80 @@ pub(super) fn character_css(properties: &CharacterProperties) -> String {
         declarations.push(format!("letter-spacing: {spacing}pt"));
     }
     declarations.join("; ")
+}
+
+#[cfg(test)]
+mod emission_tests {
+    use super::*;
+    use crate::document::{line_endings::normalize, Document, Encoding, FileFormat, Format};
+    use crate::layout::DocumentLayoutStyles;
+
+    fn clipboard(source: &str) -> FormattedDocument {
+        let decoded = Encoding::Utf8.decode(source.as_bytes()).unwrap();
+        let input = normalize(&decoded, FileFormat::Unix);
+        project_fragment(&input, Revision(0), 0, source.len())
+    }
+
+    fn markdown(source: &str) -> Document {
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap()
+    }
+
+    #[test]
+    fn folded_spaces_keep_the_first_space_or_segment_break_style_across_tags() {
+        for (inside, bold, underline) in [
+            ("<b> </b><u> </u>", true, false),
+            ("<b> </b><u>\n</u> ", false, true),
+        ] {
+            let source = format!("<div>a{inside}b</div>");
+            let doc = markdown(&source);
+            for projected in [doc.projection(), &clipboard(&source)] {
+                assert_eq!(projected.owned_text(), "a b");
+                let style = DocumentLayoutStyles::character_at(projected, 1, false).unwrap();
+                assert_eq!((style.bold, style.underline), (bold, underline));
+                let at = source.find(' ').unwrap();
+                assert_eq!(projected.source_range(1..2), Some(at..at + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn numeric_spaces_in_markdown_keep_their_individual_source_spellings() {
+        let source = "<div>a&#32;&#x20;b</div>";
+        let doc = markdown(source);
+        assert_eq!(doc.owned_text(), "a  b");
+        assert_eq!(doc.projection().source_range(1..2), Some(6..11));
+        assert_eq!(doc.projection().source_range(2..3), Some(11..17));
+        assert_eq!(clipboard(source).owned_text(), "a b");
+    }
+
+    #[test]
+    fn both_pre_inputs_skip_one_initial_break_and_map_the_second() {
+        for first in ["\n", "&#10;", "&#xA;"] {
+            let source = format!("<pre>{first}&#10;x</pre>");
+            let doc = markdown(&source);
+            for projected in [doc.projection(), &clipboard(&source)] {
+                assert_eq!(projected.owned_text(), "\nx", "{source:?}");
+                let at = source.rfind("&#10;").unwrap();
+                assert_eq!(projected.source_range(0..1), Some(at..at + 5));
+            }
+        }
+    }
+
+    #[test]
+    fn comments_and_unsupported_tags_keep_literal_entities_and_source_boundaries() {
+        let body = "<!--é&amp;--><custom x='&#32;'>中</custom>";
+        let source = format!("<div>{body}</div>");
+        let doc = markdown(&source);
+        assert_eq!(doc.owned_text(), body);
+        for (at, ch) in body.char_indices() {
+            let end = at + ch.len_utf8();
+            assert_eq!(
+                doc.projection().source_range(at..end),
+                Some(5 + at..5 + end)
+            );
+        }
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+    }
 }
 
 #[cfg(test)]

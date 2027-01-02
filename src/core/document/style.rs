@@ -1613,7 +1613,7 @@ impl StyleSheet {
         added: bool,
     ) -> Result<ResolvedCharacterStyle, StyleError> {
         let mut result = underlying.clone();
-        apply_character_properties(&mut result, &self.diff_text_properties(added)?);
+        apply_character_properties(&mut result, &self.diff_text_properties(added)?, |_| {});
         Ok(result)
     }
 
@@ -1624,7 +1624,7 @@ impl StyleSheet {
         underlying: &ResolvedCharacterStyle,
     ) -> Result<ResolvedCharacterStyle, StyleError> {
         let mut result = underlying.clone();
-        apply_character_properties(&mut result, &self.incremental_match_properties()?);
+        apply_character_properties(&mut result, &self.incremental_match_properties()?, |_| {});
         Ok(result)
     }
 
@@ -2599,24 +2599,9 @@ impl StyleSheet {
         direct_canvas: &BlockProperties,
         direct_character: &CharacterProperties,
     ) -> Result<ResolvedDocumentStyle, StyleError> {
-        validate_character_properties(assigned, direct_character)?;
-        validate_block_property_values(assigned, direct_canvas)?;
-        if declares_paragraph_properties(direct_canvas) {
-            return Err(StyleError::InapplicableBlockProperties {
-                style: assigned.clone(),
-                role: BlockRole::Document,
-            });
-        }
-        let chain = self.document_chain(assigned)?;
-        let mut resolved = ResolvedDocumentStyle::default();
-        for style in chain {
-            apply_document_properties(&mut resolved, &style.block);
-            apply_character_properties(&mut resolved.character, &style.character);
-        }
-        apply_document_properties(&mut resolved, direct_canvas);
-        apply_character_properties(&mut resolved.character, direct_character);
-        validate_resolved_font_size(&resolved.character, assigned)?;
-        Ok(resolved)
+        Ok(self
+            .cascade_document::<false>(assigned, direct_canvas, direct_character)?
+            .value)
     }
 
     /// Resolve the document root while retaining the winner and dependency
@@ -2627,60 +2612,36 @@ impl StyleSheet {
         direct_canvas: &BlockProperties,
         direct_character: &CharacterProperties,
     ) -> Result<ResolvedStyle<ResolvedDocumentStyle>, StyleError> {
-        validate_character_properties(assigned, direct_character)?;
-        validate_block_property_values(assigned, direct_canvas)?;
-        if declares_paragraph_properties(direct_canvas) {
-            return Err(StyleError::InapplicableBlockProperties {
-                style: assigned.clone(),
-                role: BlockRole::Document,
-            });
-        }
+        self.cascade_document::<true>(assigned, direct_canvas, direct_character)
+    }
 
+    fn cascade_document<const TRACE: bool>(
+        &self,
+        assigned: &StyleId,
+        direct_canvas: &BlockProperties,
+        direct_character: &CharacterProperties,
+    ) -> Result<ResolvedStyle<ResolvedDocumentStyle>, StyleError> {
+        validate_document_assignment(assigned, direct_canvas, direct_character)?;
         let chain = self.document_chain(assigned)?;
         let mut value = ResolvedDocumentStyle::default();
-        let mut contributions = emergency_contributions(
-            CANVAS_STYLE_PROPERTIES
-                .into_iter()
-                .chain(CHARACTER_STYLE_PROPERTIES),
-        );
+        let mut trace = Cascade::<TRACE>::new(&CANVAS_STYLE_PROPERTIES);
         for style in chain {
-            add_dependency(
-                &mut contributions,
-                CANVAS_STYLE_PROPERTIES
-                    .into_iter()
-                    .chain(CHARACTER_STYLE_PROPERTIES),
-                StyleDependency::Block(style.id.clone()),
-            );
-            apply_document_properties(&mut value, &style.block);
-            record_document_winners(
-                &mut contributions,
-                &style.block,
-                StyleContributionOrigin::BlockStyle(style.id.clone()),
-            );
-            apply_character_properties(&mut value.character, &style.character);
-            record_character_winners(
-                &mut contributions,
-                &style.character,
-                StyleContributionOrigin::BlockStyle(style.id.clone()),
-            );
+            let mut record = trace.block(&style.id, &CANVAS_STYLE_PROPERTIES);
+            apply_document_properties(&mut value, &style.block, &mut record);
+            apply_character_properties(&mut value.character, &style.character, record);
         }
-        apply_document_properties(&mut value, direct_canvas);
-        record_document_winners(
-            &mut contributions,
+        apply_document_properties(
+            &mut value,
             direct_canvas,
-            StyleContributionOrigin::DirectDocumentCanvas,
+            trace.direct(StyleContributionOrigin::DirectDocumentCanvas),
         );
-        apply_character_properties(&mut value.character, direct_character);
-        record_character_winners(
-            &mut contributions,
+        apply_character_properties(
+            &mut value.character,
             direct_character,
-            StyleContributionOrigin::DirectDocumentCharacter,
+            trace.direct(StyleContributionOrigin::DirectDocumentCharacter),
         );
         validate_resolved_font_size(&value.character, assigned)?;
-        Ok(ResolvedStyle {
-            value,
-            contributions,
-        })
+        Ok(trace.finish(value))
     }
 
     /// Resolve the style for a paragraph created at the terminal boundary of
@@ -2766,7 +2727,6 @@ impl StyleSheet {
     /// declarations are inline direct formatting, after an optional named
     /// character style.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve_assigned_paragraph_style(
         &self,
         document: &DocumentStyleAssignment,
@@ -2804,86 +2764,23 @@ impl StyleSheet {
         character_style: Option<&StyleId>,
         direct_character: &CharacterProperties,
     ) -> Result<ResolvedParagraphStyle, StyleError> {
-        validate_character_properties(&document.style, &document.direct_default_character)?;
-        validate_block_property_values(&document.style, &document.direct_canvas)?;
-        if declares_paragraph_properties(&document.direct_canvas) {
-            return Err(StyleError::InapplicableBlockProperties {
-                style: document.style.clone(),
-                role: BlockRole::Document,
-            });
-        }
-        validate_character_properties(paragraph_style, paragraph_default_character)?;
-        validate_character_properties(
-            character_style.unwrap_or(paragraph_style),
-            direct_character,
-        )?;
-        validate_block_property_values(paragraph_style, direct_paragraph)?;
-        let document_chain = self.document_chain(&document.style)?;
-        let role = self
-            .block_style(paragraph_style)
-            .ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?
-            .role;
-        if role == BlockRole::Document {
-            return Err(StyleError::IncompatibleBlockRole {
-                style: paragraph_style.clone(),
-                role,
-                parent_role: BlockRole::Paragraph,
-            });
-        }
-        let paragraph_chain = self.block_chain(paragraph_style, role)?;
-        let mut resolved = ResolvedParagraphStyle::default();
-
-        for style in document_chain {
-            apply_character_properties(&mut resolved.character, &style.character);
-        }
-        apply_character_properties(&mut resolved.character, &document.direct_default_character);
-        apply_character_properties(&mut resolved.character, container_character);
-        let mut parent_font_size = DEFAULT_FONT_SIZE;
-        for style in paragraph_chain {
-            if let Some(size) = style.character.size {
-                parent_font_size = size.resolve(parent_font_size);
-            }
-            if style.role == BlockRole::Document {
-                continue;
-            }
-            if role.is_container() && style.id == self.base_paragraph {
-                if !self.inherits_document_base(style) {
-                    apply_character_properties(&mut resolved.character, &style.character);
-                }
-                continue;
-            }
-            apply_paragraph_properties(&mut resolved, &style.block);
-            if !self.inherits_document_base(style) {
-                apply_character_properties(&mut resolved.character, &style.character);
-                if matches!(style.character.size, Some(FontSize::Percentage(_))) {
-                    resolved.character.size = parent_font_size;
-                }
-            }
-        }
-        apply_paragraph_properties(&mut resolved, direct_paragraph);
-        apply_character_properties(&mut resolved.character, paragraph_default_character);
-        if let Some(id) = character_style {
-            let underlying_size = resolved.character.size;
-            for style in self.character_chain(id)? {
-                apply_character_properties(&mut resolved.character, &style.properties);
-                if let Some(FontSize::Percentage(percent)) = style.properties.size {
-                    resolved.character.size =
-                        FontSize::Percentage(percent).resolve(underlying_size);
-                }
-            }
-        }
-        apply_character_properties(&mut resolved.character, direct_character);
-        validate_resolved_font_size(
-            &resolved.character,
-            character_style.unwrap_or(paragraph_style),
-        )?;
-        Ok(resolved)
+        Ok(self
+            .cascade_paragraph::<false>(
+                document,
+                paragraph_style,
+                direct_paragraph,
+                container_character,
+                paragraph_default_character,
+                character_style,
+                direct_character,
+                None,
+            )?
+            .value)
     }
 
     /// Resolve a paragraph/character cascade with complete contribution
     /// metadata. This is the dependency-aware counterpart of
     /// [`Self::resolve_assigned_paragraph_style`].
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_assigned_paragraph_style_with_contributions(
         &self,
@@ -2917,14 +2814,35 @@ impl StyleSheet {
         direct_character: &CharacterProperties,
         line_number_underlay: Option<&StyleId>,
     ) -> Result<ResolvedStyle<ResolvedParagraphStyle>, StyleError> {
-        validate_character_properties(&document.style, &document.direct_default_character)?;
-        validate_block_property_values(&document.style, &document.direct_canvas)?;
-        if declares_paragraph_properties(&document.direct_canvas) {
-            return Err(StyleError::InapplicableBlockProperties {
-                style: document.style.clone(),
-                role: BlockRole::Document,
-            });
-        }
+        self.cascade_paragraph::<true>(
+            document,
+            paragraph_style,
+            direct_paragraph,
+            container_character,
+            paragraph_default_character,
+            character_style,
+            direct_character,
+            line_number_underlay,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cascade_paragraph<const TRACE: bool>(
+        &self,
+        document: &DocumentStyleAssignment,
+        paragraph_style: &StyleId,
+        direct_paragraph: &BlockProperties,
+        container_character: &CharacterProperties,
+        paragraph_default_character: &CharacterProperties,
+        character_style: Option<&StyleId>,
+        direct_character: &CharacterProperties,
+        line_number_underlay: Option<&StyleId>,
+    ) -> Result<ResolvedStyle<ResolvedParagraphStyle>, StyleError> {
+        validate_document_assignment(
+            &document.style,
+            &document.direct_canvas,
+            &document.direct_default_character,
+        )?;
         validate_character_properties(paragraph_style, paragraph_default_character)?;
         validate_character_properties(
             character_style.unwrap_or(paragraph_style),
@@ -2959,37 +2877,28 @@ impl StyleSheet {
             }
         }
         let mut value = ResolvedParagraphStyle::default();
-        let mut contributions = emergency_contributions(
-            PARAGRAPH_STYLE_PROPERTIES
-                .into_iter()
-                .chain(CHARACTER_STYLE_PROPERTIES),
-        );
 
+        let mut trace = Cascade::<TRACE>::new(&PARAGRAPH_STYLE_PROPERTIES);
         for style in document_chain {
-            add_dependency(
-                &mut contributions,
-                CHARACTER_STYLE_PROPERTIES,
-                StyleDependency::Block(style.id.clone()),
-            );
-            apply_character_properties(&mut value.character, &style.character);
-            record_character_winners(
-                &mut contributions,
+            apply_character_properties(
+                &mut value.character,
                 &style.character,
-                StyleContributionOrigin::BlockStyle(style.id.clone()),
+                trace.block(&style.id, &[]),
             );
         }
-        apply_character_properties(&mut value.character, &document.direct_default_character);
-        record_character_winners(
-            &mut contributions,
+        apply_character_properties(
+            &mut value.character,
             &document.direct_default_character,
-            StyleContributionOrigin::DirectDocumentCharacter,
+            trace.direct(StyleContributionOrigin::DirectDocumentCharacter),
         );
-        apply_character_properties(&mut value.character, container_character);
-        record_character_winners(
-            &mut contributions,
+        apply_character_properties(
+            &mut value.character,
             container_character,
-            StyleContributionOrigin::DirectParagraphCharacter,
+            trace.direct(StyleContributionOrigin::DirectParagraphCharacter),
         );
+
+        // A paragraph percentage follows its parent, independent of the
+        // effective character defaults supplied by the enclosing container.
         let mut parent_font_size = DEFAULT_FONT_SIZE;
         for style in paragraph_chain {
             if let Some(size) = style.character.size {
@@ -2998,85 +2907,57 @@ impl StyleSheet {
             if style.role == BlockRole::Document {
                 continue;
             }
-            if role.is_container() && style.id == self.base_paragraph {
-                if !self.inherits_document_base(style) {
-                    apply_character_properties(&mut value.character, &style.character);
-                    record_character_winners(
-                        &mut contributions,
-                        &style.character,
-                        StyleContributionOrigin::BlockStyle(style.id.clone()),
-                    );
-                }
-                continue;
+            let character_only = role.is_container() && style.id == self.base_paragraph;
+            let mut record = trace.block(
+                &style.id,
+                if character_only {
+                    &[]
+                } else {
+                    &PARAGRAPH_STYLE_PROPERTIES
+                },
+            );
+            if !character_only {
+                apply_paragraph_properties(&mut value, &style.block, &mut record);
             }
-            add_dependency(
-                &mut contributions,
-                PARAGRAPH_STYLE_PROPERTIES
-                    .into_iter()
-                    .chain(CHARACTER_STYLE_PROPERTIES),
-                StyleDependency::Block(style.id.clone()),
-            );
-            apply_paragraph_properties(&mut value, &style.block);
-            record_paragraph_winners(
-                &mut contributions,
-                &style.block,
-                StyleContributionOrigin::BlockStyle(style.id.clone()),
-            );
             if !self.inherits_document_base(style) {
-                apply_character_properties(&mut value.character, &style.character);
-                if matches!(style.character.size, Some(FontSize::Percentage(_))) {
+                apply_character_properties(&mut value.character, &style.character, record);
+                if !character_only && matches!(style.character.size, Some(FontSize::Percentage(_)))
+                {
                     value.character.size = parent_font_size;
                 }
-                record_character_winners(
-                    &mut contributions,
-                    &style.character,
-                    StyleContributionOrigin::BlockStyle(style.id.clone()),
-                );
             }
         }
-        apply_paragraph_properties(&mut value, direct_paragraph);
-        record_paragraph_winners(
-            &mut contributions,
+        apply_paragraph_properties(
+            &mut value,
             direct_paragraph,
-            StyleContributionOrigin::DirectParagraph,
+            trace.direct(StyleContributionOrigin::DirectParagraph),
         );
-        apply_character_properties(&mut value.character, paragraph_default_character);
-        record_character_winners(
-            &mut contributions,
+        apply_character_properties(
+            &mut value.character,
             paragraph_default_character,
-            StyleContributionOrigin::DirectParagraphCharacter,
+            trace.direct(StyleContributionOrigin::DirectParagraphCharacter),
         );
         if let Some(id) = character_style {
+            // Every named percentage uses the same underlying paragraph size.
             let underlying_size = value.character.size;
             for style in self.character_chain(id)? {
-                add_dependency(
-                    &mut contributions,
-                    CHARACTER_STYLE_PROPERTIES,
-                    StyleDependency::Character(style.id.clone()),
+                apply_character_properties(
+                    &mut value.character,
+                    &style.properties,
+                    trace.character(&style.id),
                 );
-                apply_character_properties(&mut value.character, &style.properties);
                 if let Some(FontSize::Percentage(percent)) = style.properties.size {
                     value.character.size = FontSize::Percentage(percent).resolve(underlying_size);
                 }
-                record_character_winners(
-                    &mut contributions,
-                    &style.properties,
-                    StyleContributionOrigin::CharacterStyle(style.id.clone()),
-                );
             }
         }
-        apply_character_properties(&mut value.character, direct_character);
-        record_character_winners(
-            &mut contributions,
+        apply_character_properties(
+            &mut value.character,
             direct_character,
-            StyleContributionOrigin::DirectCharacter,
+            trace.direct(StyleContributionOrigin::DirectCharacter),
         );
-
         validate_resolved_font_size(&value.character, character_style.unwrap_or(paragraph_style))?;
-        Ok(ResolvedStyle {
-            value,
-            contributions,
-        })
+        Ok(trace.finish(value))
     }
 
     pub fn resolve_container_style(
@@ -3865,242 +3746,97 @@ fn declares_paragraph_properties(block: &BlockProperties) -> bool {
         || block.base_direction.is_some()
 }
 
-fn emergency_contributions(
-    properties: impl IntoIterator<Item = StyleProperty>,
-) -> BTreeMap<StyleProperty, StyleContribution> {
-    properties
-        .into_iter()
-        .map(|property| {
-            (
-                property,
-                StyleContribution {
-                    winner: StyleContributionOrigin::EngineEmergency,
-                    dependencies: Vec::new(),
-                },
-            )
-        })
-        .collect()
+fn validate_document_assignment(
+    assigned: &StyleId,
+    canvas: &BlockProperties,
+    character: &CharacterProperties,
+) -> Result<(), StyleError> {
+    validate_character_properties(assigned, character)?;
+    validate_block_property_values(assigned, canvas)?;
+    if declares_paragraph_properties(canvas) {
+        return Err(StyleError::InapplicableBlockProperties {
+            style: assigned.clone(),
+            role: BlockRole::Document,
+        });
+    }
+    Ok(())
 }
 
-fn add_dependency(
-    contributions: &mut BTreeMap<StyleProperty, StyleContribution>,
-    properties: impl IntoIterator<Item = StyleProperty>,
-    dependency: StyleDependency,
-) {
-    for property in properties {
-        let entry = contributions
-            .get_mut(&property)
-            .expect("the resolved style initialized every applicable property");
-        if entry.dependencies.last() != Some(&dependency)
-            && !entry.dependencies.contains(&dependency)
-        {
-            entry.dependencies.push(dependency.clone());
+/// Ordinary layout specializes away the recorder, including style ID clones.
+/// The inspector also needs dependencies for properties a layer leaves unset.
+struct Cascade<const TRACE: bool> {
+    contributions: BTreeMap<StyleProperty, StyleContribution>,
+}
+
+impl<const TRACE: bool> Cascade<TRACE> {
+    fn new(block: &[StyleProperty]) -> Self {
+        let mut contributions = BTreeMap::new();
+        if TRACE {
+            for property in block.iter().chain(&CHARACTER_STYLE_PROPERTIES) {
+                contributions.insert(
+                    *property,
+                    StyleContribution {
+                        winner: StyleContributionOrigin::EngineEmergency,
+                        dependencies: Vec::new(),
+                    },
+                );
+            }
+        }
+        Self { contributions }
+    }
+
+    fn finish<T>(self, value: T) -> ResolvedStyle<T> {
+        ResolvedStyle {
+            value,
+            contributions: self.contributions,
         }
     }
-}
 
-fn record_winner(
-    contributions: &mut BTreeMap<StyleProperty, StyleContribution>,
-    property: StyleProperty,
-    origin: &StyleContributionOrigin,
-) {
-    contributions
-        .get_mut(&property)
-        .expect("the resolved style initialized every applicable property")
-        .winner
-        .clone_from(origin);
-}
-
-fn record_character_winners(
-    contributions: &mut BTreeMap<StyleProperty, StyleContribution>,
-    properties: &CharacterProperties,
-    origin: StyleContributionOrigin,
-) {
-    if properties.font_families.is_some() {
-        record_winner(contributions, StyleProperty::CharacterFontFamilies, &origin);
-    }
-    if properties.font_face.is_some() || properties.font_families.is_some() {
-        record_winner(contributions, StyleProperty::CharacterFontFace, &origin);
-    }
-    if properties.font_axes.is_some() || properties.font_families.is_some() {
-        record_winner(contributions, StyleProperty::CharacterFontAxes, &origin);
-    }
-    if properties.size.is_some() {
-        record_winner(contributions, StyleProperty::CharacterSize, &origin);
-    }
-    if properties.bold.is_some() {
-        record_winner(contributions, StyleProperty::CharacterBold, &origin);
-    }
-    if properties.weight.is_some() || properties.font_families.is_some() {
-        record_winner(contributions, StyleProperty::CharacterWeight, &origin);
-    }
-    if properties.slant.is_some() {
-        record_winner(contributions, StyleProperty::CharacterSlant, &origin);
-    }
-    if properties.foreground.is_some() {
-        record_winner(contributions, StyleProperty::CharacterForeground, &origin);
-    }
-    if properties.background.is_some() {
-        record_winner(contributions, StyleProperty::CharacterBackground, &origin);
-    }
-    if properties.underline.is_some() {
-        record_winner(contributions, StyleProperty::CharacterUnderline, &origin);
-    }
-    if properties.strikethrough.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::CharacterStrikethrough,
-            &origin,
-        );
-    }
-    if properties.superscript.is_some() {
-        record_winner(contributions, StyleProperty::CharacterSuperscript, &origin);
-    }
-    if properties.subscript.is_some() {
-        record_winner(contributions, StyleProperty::CharacterSubscript, &origin);
-    }
-    if properties.language.is_some() {
-        record_winner(contributions, StyleProperty::CharacterLanguage, &origin);
-    }
-    if properties.direction.is_some() {
-        record_winner(contributions, StyleProperty::CharacterDirection, &origin);
-    }
-    if properties.open_type_features.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::CharacterOpenTypeFeatures,
-            &origin,
-        );
-    }
-    if properties.letter_spacing.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::CharacterLetterSpacing,
-            &origin,
-        );
-    }
-}
-
-fn record_document_winners(
-    contributions: &mut BTreeMap<StyleProperty, StyleContribution>,
-    properties: &BlockProperties,
-    origin: StyleContributionOrigin,
-) {
-    if properties.background.is_some() {
-        record_winner(contributions, StyleProperty::CanvasBackground, &origin);
-    }
-    if properties.padding_top.is_some() {
-        record_winner(contributions, StyleProperty::CanvasPaddingTop, &origin);
-    }
-    if properties.padding_right.is_some() {
-        record_winner(contributions, StyleProperty::CanvasPaddingRight, &origin);
-    }
-    if properties.padding_bottom.is_some() {
-        record_winner(contributions, StyleProperty::CanvasPaddingBottom, &origin);
-    }
-    if properties.padding_left.is_some() {
-        record_winner(contributions, StyleProperty::CanvasPaddingLeft, &origin);
-    }
-}
-
-fn record_paragraph_winners(
-    contributions: &mut BTreeMap<StyleProperty, StyleContribution>,
-    properties: &BlockProperties,
-    origin: StyleContributionOrigin,
-) {
-    if properties.margin_right.is_some() {
-        record_winner(contributions, StyleProperty::BlockMarginRight, &origin);
-    }
-    if properties.margin_left.is_some() {
-        record_winner(contributions, StyleProperty::BlockMarginLeft, &origin);
-    }
-    if properties.padding_top.is_some() {
-        record_winner(contributions, StyleProperty::BlockPaddingTop, &origin);
-    }
-    if properties.padding_right.is_some() {
-        record_winner(contributions, StyleProperty::BlockPaddingRight, &origin);
-    }
-    if properties.padding_bottom.is_some() {
-        record_winner(contributions, StyleProperty::BlockPaddingBottom, &origin);
-    }
-    if properties.padding_left.is_some() {
-        record_winner(contributions, StyleProperty::BlockPaddingLeft, &origin);
-    }
-    if properties.border_top_width.is_some() {
-        record_winner(contributions, StyleProperty::BlockBorderTopWidth, &origin);
-    }
-    if properties.border_top_color.is_some() {
-        record_winner(contributions, StyleProperty::BlockBorderTopColor, &origin);
-    }
-    if properties.border_right_width.is_some() {
-        record_winner(contributions, StyleProperty::BlockBorderRightWidth, &origin);
-    }
-    if properties.border_right_color.is_some() {
-        record_winner(contributions, StyleProperty::BlockBorderRightColor, &origin);
-    }
-    if properties.border_bottom_width.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::BlockBorderBottomWidth,
-            &origin,
-        );
-    }
-    if properties.border_bottom_color.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::BlockBorderBottomColor,
-            &origin,
-        );
-    }
-    if properties.border_left_width.is_some() {
-        record_winner(contributions, StyleProperty::BlockBorderLeftWidth, &origin);
-    }
-    if properties.border_left_color.is_some() {
-        record_winner(contributions, StyleProperty::BlockBorderLeftColor, &origin);
-    }
-    if properties.background.is_some() {
-        record_winner(contributions, StyleProperty::BlockBackground, &origin);
+    fn block(&mut self, id: &StyleId, block: &[StyleProperty]) -> impl FnMut(StyleProperty) + '_ {
+        if TRACE {
+            self.depend_on(block, StyleDependency::Block(id.clone()));
+        }
+        self.record(TRACE.then(|| StyleContributionOrigin::BlockStyle(id.clone())))
     }
 
-    if properties.margin_top.is_some() {
-        record_winner(contributions, StyleProperty::BlockMarginTop, &origin);
+    fn character(&mut self, id: &StyleId) -> impl FnMut(StyleProperty) + '_ {
+        if TRACE {
+            self.depend_on(&[], StyleDependency::Character(id.clone()));
+        }
+        self.record(TRACE.then(|| StyleContributionOrigin::CharacterStyle(id.clone())))
     }
-    if properties.margin_bottom.is_some() {
-        record_winner(contributions, StyleProperty::BlockMarginBottom, &origin);
+
+    fn depend_on(&mut self, block: &[StyleProperty], dependency: StyleDependency) {
+        for property in block.iter().chain(&CHARACTER_STYLE_PROPERTIES) {
+            let entry = self
+                .contributions
+                .get_mut(property)
+                .expect("applicable property");
+            if entry.dependencies.last() != Some(&dependency)
+                && !entry.dependencies.contains(&dependency)
+            {
+                entry.dependencies.push(dependency.clone());
+            }
+        }
     }
-    if properties.line_spacing.is_some() {
-        record_winner(contributions, StyleProperty::ParagraphLineSpacing, &origin);
+
+    fn direct(&mut self, origin: StyleContributionOrigin) -> impl FnMut(StyleProperty) + '_ {
+        self.record(TRACE.then_some(origin))
     }
-    if properties.first_line_indent.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::ParagraphFirstLineIndent,
-            &origin,
-        );
-    }
-    if properties.leading_indent.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::ParagraphLeadingIndent,
-            &origin,
-        );
-    }
-    if properties.trailing_indent.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::ParagraphTrailingIndent,
-            &origin,
-        );
-    }
-    if properties.alignment.is_some() {
-        record_winner(contributions, StyleProperty::ParagraphAlignment, &origin);
-    }
-    if properties.base_direction.is_some() {
-        record_winner(
-            contributions,
-            StyleProperty::ParagraphBaseDirection,
-            &origin,
-        );
+
+    fn record(
+        &mut self,
+        origin: Option<StyleContributionOrigin>,
+    ) -> impl FnMut(StyleProperty) + '_ {
+        move |property| {
+            if let Some(origin) = &origin {
+                self.contributions
+                    .get_mut(&property)
+                    .expect("applicable property")
+                    .winner
+                    .clone_from(origin);
+            }
+        }
     }
 }
 
@@ -4118,29 +3854,40 @@ fn validate_resolved_font_size(
 fn apply_character_properties(
     resolved: &mut ResolvedCharacterStyle,
     properties: &CharacterProperties,
+    mut record: impl FnMut(StyleProperty),
 ) {
     if let Some(value) = properties.font_families.as_ref() {
+        record(StyleProperty::CharacterFontFamilies);
         resolved.font_families.clone_from(value);
+        record(StyleProperty::CharacterFontFace);
+        record(StyleProperty::CharacterFontAxes);
+        record(StyleProperty::CharacterWeight);
         resolved.font_face.clear();
         resolved.font_axes.clear();
         resolved.base_weight = 400;
     }
     if let Some(value) = properties.font_face.as_ref() {
+        record(StyleProperty::CharacterFontFace);
         resolved.font_face.clone_from(value);
     }
     if let Some(value) = properties.font_axes.as_ref() {
+        record(StyleProperty::CharacterFontAxes);
         resolved.font_axes.clone_from(value);
     }
     if let Some(value) = properties.size {
+        record(StyleProperty::CharacterSize);
         resolved.size = value.resolve(resolved.size);
     }
     if let Some(value) = properties.weight {
+        record(StyleProperty::CharacterWeight);
         resolved.base_weight = value;
         if properties.font_families.is_none() {
+            record(StyleProperty::CharacterBold);
             resolved.bold = false;
         }
     }
     if let Some(value) = properties.bold {
+        record(StyleProperty::CharacterBold);
         resolved.bold = value;
     }
     resolved.weight = if resolved.bold {
@@ -4149,135 +3896,184 @@ fn apply_character_properties(
         resolved.base_weight
     };
     if let Some(value) = properties.slant {
+        record(StyleProperty::CharacterSlant);
         resolved.slant = value;
     }
     if let Some(value) = properties.foreground {
+        record(StyleProperty::CharacterForeground);
         resolved.foreground = value;
         resolved.foreground_is_default = false;
     }
     if let Some(value) = properties.background {
+        record(StyleProperty::CharacterBackground);
         resolved.background = Some(value);
     }
     if let Some(value) = properties.underline {
+        record(StyleProperty::CharacterUnderline);
         resolved.underline = value;
     }
     if let Some(value) = properties.strikethrough {
+        record(StyleProperty::CharacterStrikethrough);
         resolved.strikethrough = value;
     }
     if let Some(value) = properties.superscript {
+        record(StyleProperty::CharacterSuperscript);
         resolved.superscript = value;
         if value {
+            record(StyleProperty::CharacterSubscript);
             resolved.subscript = false;
         }
     }
     if let Some(value) = properties.subscript {
+        record(StyleProperty::CharacterSubscript);
         resolved.subscript = value;
         if value {
+            record(StyleProperty::CharacterSuperscript);
             resolved.superscript = false;
         }
     }
     if let Some(value) = properties.language.as_ref() {
+        record(StyleProperty::CharacterLanguage);
         resolved.language = Some(value.clone());
     }
     if let Some(value) = properties.direction {
+        record(StyleProperty::CharacterDirection);
         resolved.direction = value;
     }
     if let Some(value) = properties.open_type_features.as_ref() {
+        record(StyleProperty::CharacterOpenTypeFeatures);
         resolved.open_type_features.clone_from(value);
     }
     if let Some(value) = properties.letter_spacing {
+        record(StyleProperty::CharacterLetterSpacing);
         resolved.letter_spacing = value;
     }
 }
 
-fn apply_document_properties(resolved: &mut ResolvedDocumentStyle, properties: &BlockProperties) {
+fn apply_document_properties(
+    resolved: &mut ResolvedDocumentStyle,
+    properties: &BlockProperties,
+    mut record: impl FnMut(StyleProperty),
+) {
     if let Some(value) = properties.background {
+        record(StyleProperty::CanvasBackground);
         resolved.background = value;
         resolved.background_is_default = false;
     }
     if let Some(value) = properties.padding_top {
+        record(StyleProperty::CanvasPaddingTop);
         resolved.padding_top = value;
     }
     if let Some(value) = properties.padding_right {
+        record(StyleProperty::CanvasPaddingRight);
         resolved.padding_right = value;
     }
     if let Some(value) = properties.padding_bottom {
+        record(StyleProperty::CanvasPaddingBottom);
         resolved.padding_bottom = value;
     }
     if let Some(value) = properties.padding_left {
+        record(StyleProperty::CanvasPaddingLeft);
         resolved.padding_left = value;
     }
 }
 
-fn apply_paragraph_properties(resolved: &mut ResolvedParagraphStyle, properties: &BlockProperties) {
+fn apply_paragraph_properties(
+    resolved: &mut ResolvedParagraphStyle,
+    properties: &BlockProperties,
+    mut record: impl FnMut(StyleProperty),
+) {
     if let Some(value) = properties.margin_right {
+        record(StyleProperty::BlockMarginRight);
         resolved.margin_right = value;
     }
     if let Some(value) = properties.margin_left {
+        record(StyleProperty::BlockMarginLeft);
         resolved.margin_left = value;
     }
     if let Some(value) = properties.padding_top {
+        record(StyleProperty::BlockPaddingTop);
         resolved.padding_top = value;
     }
     if let Some(value) = properties.padding_right {
+        record(StyleProperty::BlockPaddingRight);
         resolved.padding_right = value;
     }
     if let Some(value) = properties.padding_bottom {
+        record(StyleProperty::BlockPaddingBottom);
         resolved.padding_bottom = value;
     }
     if let Some(value) = properties.padding_left {
+        record(StyleProperty::BlockPaddingLeft);
         resolved.padding_left = value;
     }
     if let Some(value) = properties.border_top_width {
+        record(StyleProperty::BlockBorderTopWidth);
         resolved.border_top_width = value;
     }
     if let Some(value) = properties.border_top_color {
+        record(StyleProperty::BlockBorderTopColor);
         resolved.border_top_color = Some(value);
     }
     if let Some(value) = properties.border_right_width {
+        record(StyleProperty::BlockBorderRightWidth);
         resolved.border_right_width = value;
     }
     if let Some(value) = properties.border_right_color {
+        record(StyleProperty::BlockBorderRightColor);
         resolved.border_right_color = Some(value);
     }
     if let Some(value) = properties.border_bottom_width {
+        record(StyleProperty::BlockBorderBottomWidth);
         resolved.border_bottom_width = value;
     }
     if let Some(value) = properties.border_bottom_color {
+        record(StyleProperty::BlockBorderBottomColor);
         resolved.border_bottom_color = Some(value);
     }
     if let Some(value) = properties.border_left_width {
+        record(StyleProperty::BlockBorderLeftWidth);
         resolved.border_left_width = value;
     }
     if let Some(value) = properties.border_left_color {
+        record(StyleProperty::BlockBorderLeftColor);
         resolved.border_left_color = Some(value);
     }
     if let Some(value) = properties.background {
+        record(StyleProperty::BlockBackground);
         resolved.background = Some(value);
     }
 
     if let Some(value) = properties.margin_top {
+        record(StyleProperty::BlockMarginTop);
         resolved.margin_top = value;
     }
     if let Some(value) = properties.margin_bottom {
+        record(StyleProperty::BlockMarginBottom);
         resolved.margin_bottom = value;
     }
     if let Some(value) = properties.line_spacing {
+        record(StyleProperty::ParagraphLineSpacing);
         resolved.line_spacing = value;
     }
     if let Some(value) = properties.first_line_indent {
+        record(StyleProperty::ParagraphFirstLineIndent);
         resolved.first_line_indent = value;
     }
     if let Some(value) = properties.leading_indent {
+        record(StyleProperty::ParagraphLeadingIndent);
         resolved.leading_indent = value;
     }
     if let Some(value) = properties.trailing_indent {
+        record(StyleProperty::ParagraphTrailingIndent);
         resolved.trailing_indent = value;
     }
     if let Some(value) = properties.alignment {
+        record(StyleProperty::ParagraphAlignment);
         resolved.alignment = value;
     }
     if let Some(value) = properties.base_direction {
+        record(StyleProperty::ParagraphBaseDirection);
         resolved.base_direction = value;
     }
 }
@@ -5284,6 +5080,42 @@ mod tests {
     }
 
     #[test]
+    fn implicit_character_resets_credit_the_declaration_that_cleared_them() {
+        let sheet = StyleSheet::default();
+        let defaults = CharacterProperties {
+            bold: Some(true),
+            superscript: Some(true),
+            ..Default::default()
+        };
+        let direct = CharacterProperties {
+            weight: Some(400),
+            subscript: Some(true),
+            ..Default::default()
+        };
+        let result = sheet
+            .resolve_assigned_paragraph_style_with_contributions(
+                &DocumentStyleAssignment::new(sheet.base_paragraph.clone()),
+                &sheet.base_paragraph,
+                &Default::default(),
+                &defaults,
+                None,
+                &direct,
+            )
+            .unwrap();
+        assert!(!result.value.character.bold);
+        assert!(!result.value.character.superscript);
+        for property in [
+            StyleProperty::CharacterBold,
+            StyleProperty::CharacterSuperscript,
+        ] {
+            assert_eq!(
+                result.contribution(property).unwrap().winner,
+                StyleContributionOrigin::DirectCharacter
+            );
+        }
+    }
+
+    #[test]
     fn randomized_acyclic_cascades_match_with_and_without_contribution_tracing() {
         let mut sheet = StyleSheet::default();
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -5307,8 +5139,11 @@ mod tests {
                         next_paragraph_style: None,
                         role: BlockRole::Paragraph,
                         character: CharacterProperties {
-                            size: (bits & 1 != 0)
-                                .then_some(FontSize::Points(10.0 + (bits % 18) as f32)),
+                            size: match bits & 65 {
+                                1 => Some(FontSize::Points(10.0 + (bits % 18) as f32)),
+                                65 => Some(FontSize::Percentage(80 + (bits % 51) as u16)),
+                                _ => None,
+                            },
                             weight: (bits & 2 != 0).then_some(300 + (bits % 6) as u16 * 100),
                             underline: (bits & 4 != 0).then_some(bits & 8 != 0),
                             ..CharacterProperties::default()
@@ -5336,6 +5171,8 @@ mod tests {
                         id: id.clone(),
                         based_on: Some(parent),
                         properties: CharacterProperties {
+                            size: (bits & 8 != 0)
+                                .then_some(FontSize::Percentage(70 + (bits % 61) as u16)),
                             slant: (bits & 1 != 0).then_some(FontSlant::Italic),
                             weight: (bits & 2 != 0).then_some(400 + (bits % 5) as u16 * 100),
                             letter_spacing: (bits & 4 != 0).then_some((bits % 7) as f32 / 4.0),
@@ -5352,35 +5189,77 @@ mod tests {
         for _ in 0..256 {
             let paragraph = &paragraph_ids[next() as usize % paragraph_ids.len()];
             let character = &character_ids[next() as usize % character_ids.len()];
+            let container = CharacterProperties {
+                size: (next() & 1 != 0).then_some(FontSize::Points(18.0)),
+                underline: Some(true),
+                bold: Some(true),
+                ..Default::default()
+            };
+            let defaults = CharacterProperties {
+                underline: (next() & 1 != 0).then_some(false),
+                ..Default::default()
+            };
             let direct_paragraph = BlockProperties {
+                margin_top: (next() & 1 != 0).then_some(0.0),
+                line_spacing: (next() & 1 != 0).then_some(LineSpacing::Normal),
                 trailing_indent: (next() & 1 != 0).then_some((next() % 16) as f32),
                 ..BlockProperties::default()
             };
             let direct_character = CharacterProperties {
+                bold: (next() & 1 != 0).then_some(false),
                 letter_spacing: (next() & 1 != 0).then_some((next() % 4) as f32),
                 ..CharacterProperties::default()
             };
             let ordinary = sheet
-                .resolve_assigned_paragraph_style(
+                .resolve_assigned_paragraph_style_in_container(
                     &assignment,
                     paragraph,
                     &direct_paragraph,
-                    &CharacterProperties::default(),
+                    &container,
+                    &defaults,
                     Some(character),
                     &direct_character,
                 )
                 .unwrap();
             let traced = sheet
-                .resolve_assigned_paragraph_style_with_contributions(
+                .resolve_assigned_paragraph_style_in_container_with_contributions(
                     &assignment,
                     paragraph,
                     &direct_paragraph,
-                    &CharacterProperties::default(),
+                    &container,
+                    &defaults,
                     Some(character),
                     &direct_character,
+                    None,
                 )
                 .unwrap();
             assert_eq!(traced.value, ordinary);
+            for (declared, property, origin) in [
+                (
+                    direct_paragraph.margin_top.is_some(),
+                    StyleProperty::BlockMarginTop,
+                    StyleContributionOrigin::DirectParagraph,
+                ),
+                (
+                    direct_paragraph.line_spacing.is_some(),
+                    StyleProperty::ParagraphLineSpacing,
+                    StyleContributionOrigin::DirectParagraph,
+                ),
+                (
+                    direct_character.bold.is_some(),
+                    StyleProperty::CharacterBold,
+                    StyleContributionOrigin::DirectCharacter,
+                ),
+                (
+                    defaults.underline.is_some(),
+                    StyleProperty::CharacterUnderline,
+                    StyleContributionOrigin::DirectParagraphCharacter,
+                ),
+            ] {
+                if declared {
+                    assert_eq!(traced.contribution(property).unwrap().winner, origin);
+                }
+            }
             assert_eq!(
                 traced.contributions().len(),
                 PARAGRAPH_STYLE_PROPERTIES.len() + CHARACTER_STYLE_PROPERTIES.len()
@@ -5692,13 +5571,14 @@ mod variable_font_tests {
             base.font_axes
         );
         let mut resolved = ResolvedCharacterStyle::default();
-        apply_character_properties(&mut resolved, &base);
+        apply_character_properties(&mut resolved, &base, |_| {});
         apply_character_properties(
             &mut resolved,
             &CharacterProperties {
                 bold: Some(true),
                 ..Default::default()
             },
+            |_| {},
         );
         assert_eq!(resolved.font_face, "Condensed Light");
         assert_eq!(resolved.font_axes, base.font_axes.clone().unwrap());
@@ -5709,6 +5589,7 @@ mod variable_font_tests {
                 bold: Some(false),
                 ..Default::default()
             },
+            |_| {},
         );
         assert_eq!(resolved.weight, 450);
         apply_character_properties(
@@ -5717,6 +5598,7 @@ mod variable_font_tests {
                 font_families: Some(vec!["Other Font".into()]),
                 ..Default::default()
             },
+            |_| {},
         );
         assert!(resolved.font_face.is_empty());
         assert!(resolved.font_axes.is_empty());
@@ -5845,17 +5727,46 @@ mod chrome_tests {
                     Some(underlay),
                 )
                 .unwrap()
-                .value
         };
         for diff in [&added, &removed] {
+            for (id, background) in [(&normal, diff), (&current, &current)] {
+                let traced = resolve(id, diff);
+                let plain = sheet
+                    .cascade_paragraph::<false>(
+                        &DocumentStyleAssignment::new(sheet.base_paragraph.clone()),
+                        id,
+                        &Default::default(),
+                        &Default::default(),
+                        &Default::default(),
+                        None,
+                        &Default::default(),
+                        Some(diff),
+                    )
+                    .unwrap();
+                assert_eq!(plain.value, traced.value);
+                assert!(plain.contributions.is_empty());
+                for (property, winner) in [
+                    (StyleProperty::BlockBackground, background),
+                    (StyleProperty::CharacterSize, &normal),
+                ] {
+                    let contribution = traced.contribution(property).unwrap();
+                    assert_eq!(
+                        contribution.winner,
+                        StyleContributionOrigin::BlockStyle(winner.clone())
+                    );
+                    assert!(contribution
+                        .dependencies
+                        .contains(&StyleDependency::Block(diff.clone())));
+                }
+            }
             assert_eq!(
-                resolve(&normal, diff).background,
+                resolve(&normal, diff).value.background,
                 sheet.block_style(diff).unwrap().block.background
             );
-            assert_eq!(resolve(&current, diff).background.unwrap().alpha, 0.);
+            assert_eq!(resolve(&current, diff).value.background.unwrap().alpha, 0.);
         }
-        assert_eq!(resolve(&normal, &added).character.size, 10.);
-        assert_eq!(resolve(&current, &added).character.size, 10.);
+        assert_eq!(resolve(&normal, &added).value.character.size, 10.);
+        assert_eq!(resolve(&current, &added).value.character.size, 10.);
     }
 
     #[test]

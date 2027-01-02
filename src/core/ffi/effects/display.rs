@@ -83,41 +83,27 @@ fn format_name(format: FileFormat) -> &'static str {
     }
 }
 
-pub(super) fn request_text(
-    request: &ExFrontendRequest,
-    payload: Option<&OwnedExInfoPayload>,
-) -> Option<String> {
-    let ExFrontendRequest::Info(request) = request else {
-        return None;
-    };
-    Some(match request {
-        ExInfoRequest::Message(text) => text.clone(),
-        ExInfoRequest::Options(options) => options
+pub(super) fn request_text(request: &CapturedInfo) -> String {
+    match request {
+        CapturedInfo::Message(text) => text.clone(),
+        CapturedInfo::Options(options) => options
             .iter()
             .map(option_text)
             .collect::<Vec<_>>()
             .join("  "),
-        ExInfoRequest::Marks(_) => {
-            let Some(OwnedExInfoPayload::Marks(marks)) = payload else {
-                return None;
-            };
-            std::iter::once("mark  line  col  text".into())
-                .chain(marks.iter().map(|mark| {
-                    format!(
-                        "{}  {}  {}  {}",
-                        mark.name,
-                        mark.point.hard_line_index + 1,
-                        mark.point.grapheme_column,
-                        visible(&mark.point.line_text)
-                    )
-                }))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        ExInfoRequest::Registers(_) => {
-            let Some(OwnedExInfoPayload::Registers(registers)) = payload else {
-                return None;
-            };
+        CapturedInfo::Marks { marks, .. } => std::iter::once("mark  line  col  text".into())
+            .chain(marks.iter().map(|mark| {
+                format!(
+                    "{}  {}  {}  {}",
+                    mark.name,
+                    mark.point.hard_line_index + 1,
+                    mark.point.grapheme_column,
+                    visible(&mark.point.line_text)
+                )
+            }))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        CapturedInfo::Registers { registers, .. } => {
             std::iter::once("--- Registers ---".into())
                 .chain(registers.iter().map(|register| {
                     format!("\"{}   {}", register.name, visible(&register.value.text))
@@ -125,46 +111,41 @@ pub(super) fn request_text(
                 .collect::<Vec<_>>()
                 .join("\n")
         }
-        ExInfoRequest::Jumps => {
-            let Some(OwnedExInfoPayload::Jumps(jumps)) = payload else {
-                return None;
-            };
-            std::iter::once(" jump  line  col  text".into())
-                .chain(jumps.iter().map(|jump| {
-                    format!(
-                        "{} {}  {}  {}  {}",
-                        if jump.current { ">" } else { " " },
-                        jump.list_index,
-                        jump.point.hard_line_index + 1,
-                        jump.point.grapheme_column,
-                        visible(&jump.point.line_text)
-                    )
-                }))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        ExInfoRequest::PrintLines { number, list, .. } => {
-            let Some(OwnedExInfoPayload::TextLines(lines)) = payload else {
-                return None;
-            };
-            lines
-                .iter()
-                .map(|line| {
-                    let text = if *list {
-                        visible(&line.text) + "$"
-                    } else {
-                        line.text.clone()
-                    };
-                    if *number {
-                        format!("{}\t{text}", line.hard_line_index + 1)
-                    } else {
-                        text
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-    })
+        CapturedInfo::Jumps(jumps) => std::iter::once(" jump  line  col  text".into())
+            .chain(jumps.iter().map(|jump| {
+                format!(
+                    "{} {}  {}  {}  {}",
+                    if jump.current { ">" } else { " " },
+                    jump.list_index,
+                    jump.point.hard_line_index + 1,
+                    jump.point.grapheme_column,
+                    visible(&jump.point.line_text)
+                )
+            }))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        CapturedInfo::PrintLines {
+            number,
+            list,
+            lines,
+            ..
+        } => lines
+            .iter()
+            .map(|line| {
+                let text = if *list {
+                    visible(&line.text) + "$"
+                } else {
+                    line.text.clone()
+                };
+                if *number {
+                    format!("{}\t{text}", line.hard_line_index + 1)
+                } else {
+                    text
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
 }
 
 #[cfg(test)]
